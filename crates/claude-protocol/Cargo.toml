@@ -1,0 +1,20 @@
+[package]
+name = "claude-protocol"
+description = "Protocolo stream-json del CLI de Claude Code (reimplementación del Agent SDK)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+async-process.workspace = true
+async-channel.workspace = true
+async-lock.workspace = true
+futures-lite.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+smol.workspace = true
+piper.workspace = true
