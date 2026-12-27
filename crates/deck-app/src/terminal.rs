@@ -161,7 +161,7 @@ impl VistaTerminal {
         cx.notify();
     }
 
-    fn escribir(&mut self, b: impl Into<Vec<u8>>, cx: &mut Context<Self>) {
+    pub fn escribir(&mut self, b: impl Into<Vec<u8>>, cx: &mut Context<Self>) {
         if self.terminada {
             return;
         }

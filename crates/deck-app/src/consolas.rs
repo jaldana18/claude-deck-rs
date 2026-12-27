@@ -264,6 +264,7 @@ impl Deck {
         match self.panel {
             Some(Panel::Terminal) => self.asegurar_consola(cx),
             Some(Panel::Ramas) => self.leer_ramas(cx),
+            Some(Panel::Sprint) => self.abrir_sprint(cx),
             _ => {}
         }
     }

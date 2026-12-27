@@ -20,6 +20,7 @@ gpui_platform = "=0.3.0"
 pulldown-cmark = { version = "0.13", default-features = false }
 serde_json.workspace = true
 async-channel.workspace = true
+futures-lite.workspace = true
 unicode-segmentation = "1"
 regex = "1"
 memchr = "2"

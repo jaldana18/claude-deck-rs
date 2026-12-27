@@ -38,6 +38,7 @@ pub enum Orden {
     Terminal,
     NuevaTerminal,
     Ramas,
+    Sprint,
     Config,
     CambiarModo,
     Salud,
@@ -241,6 +242,12 @@ pub const TABLA: &[Entrada] = &[
         &["ctrl-ñ", "ctrl-`"],
     ),
     e(Orden::Ramas, VISTAS, "Ramas y commits", &["ctrl-shift-r"]),
+    e(
+        Orden::Sprint,
+        VISTAS,
+        "Sprint de Azure DevOps",
+        &["ctrl-shift-d"],
+    ),
     e(Orden::Centro, VISTAS, "Centro de mando", &["ctrl-0"]),
     e(
         Orden::Salud,
@@ -356,6 +363,7 @@ impl Orden {
                 | Orden::Salud
                 | Orden::Terminal
                 | Orden::Ramas
+                | Orden::Sprint
                 | Orden::Config
                 | Orden::CambiarModo
                 | Orden::BuscarEnChat
@@ -388,6 +396,7 @@ impl Deck {
             Orden::Atajos => self.alternar_capa(Capa::Atajos, window, cx),
             Orden::Terminal => self.alternar_panel(Panel::Terminal, window, cx),
             Orden::Ramas => self.alternar_panel(Panel::Ramas, window, cx),
+            Orden::Sprint => self.alternar_panel(Panel::Sprint, window, cx),
             Orden::Config => self.abrir_config(window, cx),
             Orden::NuevaTerminal => self.nueva_terminal(window, cx),
             Orden::CambiarModo => self.cambiar_de_modo(window, cx),

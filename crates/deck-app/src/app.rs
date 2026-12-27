@@ -13,6 +13,7 @@ use deck_core::{
     PRINCIPAL, Sesion, SesionEnDisco, Tarjeta,
 };
 use deck_hooks::ServidorHooks;
+use deck_sprint::Azure;
 use deck_store::{ModoPestana, PestanaGuardada, Store, Workspace};
 use gpui::{prelude::*, *};
 use serde_json::{Value, json};
@@ -27,6 +28,7 @@ use crate::markdown;
 use crate::presentacion::{self as pr, Fila, Linea, Tipo, Vista as Vistazo};
 use crate::ramas::{self, Repositorio};
 use crate::rastreo::Rastreo;
+use crate::sprint::Tablero;
 use crate::sucesos::{Clase, Suceso, Vistos};
 use crate::tema::{Estado, Tema};
 use crate::terminal::VistaTerminal;
@@ -461,6 +463,8 @@ pub struct Deck {
     pub repositorio: Option<Repositorio>,
     pub leyendo_ramas: bool,
     pub config: Configuracion,
+    pub azure: Arc<Azure>,
+    pub tablero: Option<Tablero>,
     pub hooks: Option<ServidorHooks>,
     pub almacen: Arc<Store>,
     pub centro: bool,
@@ -571,6 +575,10 @@ impl Deck {
             repositorio: None,
             leyendo_ramas: false,
             config: Configuracion::default(),
+            azure: Arc::new(Azure::nuevo(
+                std::env::var_os("USERPROFILE").unwrap_or_default(),
+            )),
+            tablero: None,
             hooks: None,
             almacen,
             centro: false,

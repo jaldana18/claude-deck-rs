@@ -901,6 +901,7 @@ dependencies = [
  "deck-pty",
  "deck-sprint",
  "deck-store",
+ "futures-lite",
  "gpui",
  "gpui_platform",
  "memchr",

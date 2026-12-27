@@ -39,22 +39,6 @@ impl Deck {
                 .text_size(px(11.))
                 .line_height(px(14.))
         };
-        let proximamente = |id: &'static str, ruta: &'static str, nombre: &'static str| {
-            casilla(id)
-                .h(px(62.))
-                .text_color(t.texto_2)
-                .child(icono(ruta, 20., t.texto_2))
-                .child(nombre)
-                .child(
-                    div()
-                        .text_size(px(8.5))
-                        .line_height(px(10.))
-                        .whitespace_nowrap()
-                        .text_color(t.texto_3)
-                        .child("próximamente"),
-                )
-                .tooltip(pista_de(format!("{nombre}: próximamente")))
-        };
         let hover = t.hover;
         let boton = |panel: Panel,
                      id: &'static str,
@@ -112,7 +96,14 @@ impl Deck {
                 "Ramas y commits (Ctrl Mayús R)",
                 cx,
             ))
-            .child(proximamente("sprint", "paneles/sprint.svg", "Sprint"))
+            .child(boton(
+                Panel::Sprint,
+                "sprint",
+                "paneles/sprint.svg",
+                "Sprint",
+                "Sprint de Azure DevOps (Ctrl Mayús D)",
+                cx,
+            ))
             .child(boton(
                 Panel::Terminal,
                 "terminal",

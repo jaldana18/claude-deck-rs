@@ -342,6 +342,7 @@ impl Deck {
         let lateral = match self.panel {
             Some(Panel::Salud) => a.map(|a| self.panel_salud(p, a, t, cx)),
             Some(Panel::Ramas) => Some(self.panel_ramas(p, t)),
+            Some(Panel::Sprint) => Some(self.panel_sprint(p, t, cx)),
             _ => None,
         };
         let panel = if lateral.is_some() {
