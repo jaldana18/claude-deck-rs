@@ -197,6 +197,12 @@ impl Gestor {
 pub fn opciones_para(pestana: &PestanaGuardada, prefs: &PrefsProyecto) -> OpcionesSesion {
     let mut o = OpcionesSesion::nuevas(&pestana.cwd);
     o.modelo = pestana.modelo.clone().or_else(|| prefs.modelo.clone());
+    // El CLI rechaza arrancar si el respaldo coincide con el modelo principal.
+    o.modelo_respaldo = pestana
+        .modelo_respaldo
+        .clone()
+        .or_else(|| prefs.modelo_respaldo.clone())
+        .filter(|r| Some(r) != o.modelo.as_ref());
     o.modo_permisos = pestana
         .modo_permisos
         .as_ref()
@@ -230,11 +236,13 @@ mod tests {
         let prefs = PrefsProyecto {
             usa_config_global: false,
             modelo: Some("opus".into()),
+            modelo_respaldo: Some("sonnet".into()),
             autocompactar: None,
         };
         let o = opciones_para(&p, &prefs);
         assert_eq!(o.reanudar.as_deref(), Some("s1"));
         assert_eq!(o.modelo.as_deref(), Some("opus"));
+        assert_eq!(o.modelo_respaldo.as_deref(), Some("sonnet"));
         assert_eq!(o.modo_permisos, ModoPermisos::AcceptEdits);
         assert_eq!(o.fuentes_config, FuentesConfig::SoloProyecto);
 
@@ -249,5 +257,12 @@ mod tests {
         assert_eq!(o.modelo.as_deref(), Some("haiku"));
         assert_eq!(o.modo_permisos, ModoPermisos::Default);
         assert_eq!(o.fuentes_config, FuentesConfig::Todas);
+
+        // Un respaldo igual al modelo principal se descarta.
+        let p = PestanaGuardada {
+            modelo_respaldo: Some("haiku".into()),
+            ..p
+        };
+        assert_eq!(opciones_para(&p, &PrefsProyecto::default()).modelo_respaldo, None);
     }
 }
