@@ -5,7 +5,7 @@ use std::f32::consts::TAU;
 use deck_core::{Actividad, PRINCIPAL};
 use gpui::{prelude::*, *};
 
-use crate::app::{Capa, Deck, Pestana};
+use crate::app::{Capa, Deck, Panel, Pestana};
 use crate::componentes::*;
 use crate::presentacion::{self as pr, porcentaje};
 use crate::tema::Tema;
@@ -18,7 +18,8 @@ impl Deck {
     pub fn barra_lateral(&self, a: Option<&Actividad>, t: &Tema, cx: &mut Context<Self>) -> Div {
         let fraccion = a.and_then(|a| a.salud.fraccion_contexto());
         let alto = fraccion.is_some_and(|f| f >= AVISO);
-        let color = if self.salud {
+        let salud = self.panel == Some(Panel::Salud);
+        let color = if salud {
             t.acento
         } else if alto {
             t.espera
@@ -55,6 +56,24 @@ impl Deck {
                 .tooltip(pista_de(format!("{nombre}: próximamente")))
         };
         let hover = t.hover;
+        let boton = |panel: Panel,
+                     id: &'static str,
+                     ruta: &'static str,
+                     nombre: &'static str,
+                     pista: &'static str,
+                     cx: &mut Context<Self>| {
+            let abierto = self.panel == Some(panel);
+            let color = if abierto { t.acento } else { t.texto_2 };
+            casilla(id)
+                .cursor_pointer()
+                .when(abierto, |d| d.bg(t.acento_suave))
+                .when(!abierto, |d| d.hover(move |s| s.bg(hover)))
+                .text_color(color)
+                .child(icono(ruta, 20., color))
+                .child(nombre)
+                .tooltip(pista_de(pista))
+                .on_click(cx.listener(move |d, _, w, cx| d.alternar_panel(panel, w, cx)))
+        };
         div()
             .w(px(60.))
             .flex_none()
@@ -71,7 +90,7 @@ impl Deck {
                 casilla("salud")
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
-                    .when(self.salud, |d| d.bg(t.acento_suave))
+                    .when(salud, |d| d.bg(t.acento_suave))
                     .child(anillo(fraccion.unwrap_or(0.) as f32, color, t.borde))
                     .child(
                         div()
@@ -83,14 +102,18 @@ impl Deck {
                             }),
                     )
                     .tooltip(pista_de("Salud de la sesión"))
-                    .on_click(cx.listener(|d, _, _, cx| {
-                        d.salud = !d.salud;
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|d, _, w, cx| d.alternar_panel(Panel::Salud, w, cx))),
             )
             .child(proximamente("ramas", "paneles/ramas.svg", "Ramas"))
             .child(proximamente("sprint", "paneles/sprint.svg", "Sprint"))
-            .child(proximamente("terminal", "paneles/terminal.svg", "Terminal"))
+            .child(boton(
+                Panel::Terminal,
+                "terminal",
+                "paneles/terminal.svg",
+                "Terminal",
+                "Consola del proyecto (Ctrl Ñ)",
+                cx,
+            ))
     }
 
     pub fn panel_salud(

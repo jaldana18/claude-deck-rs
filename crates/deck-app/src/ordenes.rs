@@ -3,7 +3,7 @@
 
 use gpui::*;
 
-use crate::app::{Capa, Deck, Vista};
+use crate::app::{Capa, Deck, Panel, Vista};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Orden {
@@ -35,6 +35,9 @@ pub enum Orden {
     Compactar,
     Autocompactado,
     ModoBandeja,
+    Terminal,
+    NuevaTerminal,
+    CambiarModo,
     Salud,
     Tema,
     Cerrar,
@@ -115,6 +118,18 @@ pub const TABLA: &[Entrada] = &[
         PESTANAS,
         "Cerrar la pestaña",
         &["ctrl-w"],
+    ),
+    e(
+        Orden::NuevaTerminal,
+        PESTANAS,
+        "Claude en una pestaña de terminal",
+        &["ctrl-shift-n"],
+    ),
+    e(
+        Orden::CambiarModo,
+        PESTANAS,
+        "Pasar la sesión del chat a la terminal, o al revés",
+        &[],
     ),
     e(
         Orden::ReabrirPestana,
@@ -211,6 +226,12 @@ pub const TABLA: &[Entrada] = &[
     e(Orden::VistaGlobal, VISTAS, "Ver Global", &["alt-2"]),
     e(Orden::VistaDetalle, VISTAS, "Ver Detalle", &["alt-3"]),
     e(Orden::VistaAmplia, VISTAS, "Chat amplio", &["alt-4"]),
+    e(
+        Orden::Terminal,
+        VISTAS,
+        "Consola del proyecto",
+        &["ctrl-ñ", "ctrl-`"],
+    ),
     e(Orden::Centro, VISTAS, "Centro de mando", &["ctrl-0"]),
     e(
         Orden::Salud,
@@ -269,11 +290,25 @@ pub const DEL_CAMPO: &[(&str, &str)] = &[
     ("Deshacer", "Ctrl Z"),
 ];
 
+/// Dentro de una terminal, las combinaciones que usan los programas de consola
+/// (Ctrl K, Ctrl E, Esc…) son suyas.
+fn sirve_en_terminal(teclas: &str) -> bool {
+    let digito = teclas.ends_with(|c: char| c.is_ascii_digit()) && !teclas.starts_with('f');
+    let nuestra = ["ctrl-shift-", "ctrl-tab", "ctrl-ñ", "ctrl-`"]
+        .iter()
+        .any(|p| teclas.starts_with(p));
+    (nuestra || digito) && teclas != "ctrl-shift-c"
+}
+
 pub fn atajos() -> Vec<KeyBinding> {
     TABLA
         .iter()
         .flat_map(|x| x.teclas.iter().map(|k| (k, x.orden)))
-        .map(|(k, o)| KeyBinding::new(k, Ejecutar(o), None))
+        .map(|(k, o)| {
+            let fuera = format!("!{}", crate::terminal::CONTEXTO);
+            let donde = (!sirve_en_terminal(k)).then_some(fuera.as_str());
+            KeyBinding::new(k, Ejecutar(o), donde)
+        })
         .collect()
 }
 
@@ -310,6 +345,8 @@ impl Orden {
                 | Orden::VistaAmplia
                 | Orden::VistaDetalle
                 | Orden::Salud
+                | Orden::Terminal
+                | Orden::CambiarModo
                 | Orden::BuscarEnChat
                 | Orden::IrAlFinal
                 | Orden::CopiarRespuesta
@@ -338,6 +375,9 @@ impl Deck {
             Orden::Paleta => self.alternar_capa(Capa::Paleta, window, cx),
             Orden::Sesiones => self.alternar_capa(Capa::Sesiones, window, cx),
             Orden::Atajos => self.alternar_capa(Capa::Atajos, window, cx),
+            Orden::Terminal => self.alternar_panel(Panel::Terminal, window, cx),
+            Orden::NuevaTerminal => self.nueva_terminal(window, cx),
+            Orden::CambiarModo => self.cambiar_de_modo(window, cx),
             Orden::ModoBandeja => self.alternar_bandeja(cx),
             Orden::Autocompactado => self.alternar_capa(Capa::Autocompactado, window, cx),
             Orden::NuevaPestana => self.pedir_carpeta(window, cx),
@@ -358,11 +398,7 @@ impl Deck {
             Orden::VistaAmplia => self.alternar_amplio(cx),
             Orden::Centro => self.alternar_centro(window, cx),
             Orden::VistaDetalle => self.elegir_vista(Vista::Detalle, cx),
-            Orden::Salud => {
-                self.salir_de_solo_chat(cx);
-                self.salud = !self.salud;
-                cx.notify();
-            }
+            Orden::Salud => self.alternar_panel(Panel::Salud, window, cx),
             Orden::SiguientePermiso => self.siguiente_permiso(window, cx),
             Orden::BuscarEnChat => self.abrir_busqueda(window, cx),
             Orden::IrAlFinal => self.ir_al_final(cx),

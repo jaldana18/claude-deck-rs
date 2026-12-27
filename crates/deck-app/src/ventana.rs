@@ -3,7 +3,7 @@
 
 use gpui::{prelude::*, *};
 
-use crate::app::{CHAT_MAX, CHAT_MIN, Capa, Deck, Pestana, Vista};
+use crate::app::{CHAT_MAX, CHAT_MIN, Capa, Deck, Panel, Pestana, Vista};
 use crate::centro::LISTA_AGENTES;
 use crate::componentes::*;
 use crate::ordenes::Ejecutar;
@@ -339,7 +339,27 @@ impl Deck {
                 .flex()
                 .child(self.chat(p, a, ancho, t, window, cx));
         }
-        let panel = if self.salud { crate::salud::ANCHO } else { 0. };
+        let salud = self.panel == Some(Panel::Salud);
+        let panel = if salud { crate::salud::ANCHO } else { 0. };
+        let consola = (self.panel == Some(Panel::Terminal))
+            .then(|| self.panel_terminal(p, t, cx))
+            .flatten();
+        if let Some(tui) = &p.tui {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(self.cuerpo_tui(p, tui, t, cx))
+                        .children(consola),
+                )
+                .child(self.barra_lateral(a, t, cx));
+        }
         let amplio = p.vista == Vista::Amplio;
         let chat = if amplio {
             ancho - BARRA_LATERAL - panel - LISTA_AGENTES
@@ -373,45 +393,57 @@ impl Deck {
             },
         };
 
+        let arriba =
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(self.chat(p, a, chat, t, window, cx))
+                .when(!amplio, |d| {
+                    d.child(
+                        div()
+                            .id("divisor")
+                            .w(px(9.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .border_l_1()
+                            .border_color(t.borde)
+                            .cursor_col_resize()
+                            .child(div().w(px(3.)).h(px(36.)).rounded(px(2.)).bg(
+                                if self.arrastrando {
+                                    t.acento
+                                } else {
+                                    t.borde_fuerte
+                                },
+                            ))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|d, _, _, cx| {
+                                    d.arrastrando = true;
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                })
+                .child(centro.relative().h_full().overflow_hidden());
+
         div()
             .flex_1()
             .min_h_0()
             .flex()
-            .child(self.chat(p, a, chat, t, window, cx))
-            .when(!amplio, |d| {
-                d.child(
-                    div()
-                        .id("divisor")
-                        .w(px(9.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .border_l_1()
-                        .border_color(t.borde)
-                        .cursor_col_resize()
-                        .child(
-                            div()
-                                .w(px(3.))
-                                .h(px(36.))
-                                .rounded(px(2.))
-                                .bg(if self.arrastrando {
-                                    t.acento
-                                } else {
-                                    t.borde_fuerte
-                                }),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|d, _, _, cx| {
-                                d.arrastrando = true;
-                                cx.notify();
-                            }),
-                        ),
-                )
-            })
-            .child(centro.relative().h_full().overflow_hidden())
-            .when(self.salud, |d| {
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(arriba)
+                    .children(consola),
+            )
+            .when(salud, |d| {
                 d.children(a.map(|a| self.panel_salud(p, a, t, cx)))
             })
             .child(self.barra_lateral(a, t, cx))
@@ -463,7 +495,7 @@ impl Deck {
             .children(self.actual().map(|p| {
                 div().flex_none().child(match (&p.sesion, p.parada) {
                     (_, true) => "Sesión detenida",
-                    (None, _) => "Retomando la sesión…",
+                    (None, _) if p.tui.is_none() => "Retomando la sesión…",
                     _ => "Se retoma al reiniciar",
                 })
             }))
@@ -471,6 +503,7 @@ impl Deck {
             .child(atajo("Atajos", "Ctrl /"))
             .child(atajo("Cambiar vista", "Ctrl E"))
             .child(atajo("Siguiente permiso", "Ctrl J"))
+            .child(atajo("Terminal", "Ctrl Ñ"))
     }
 }
 

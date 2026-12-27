@@ -11,7 +11,7 @@ use crate::presentacion::{self as pr, plural};
 use crate::tema::{Estado, Tema, radio, texto};
 
 const ANCHO: f32 = 196.;
-const TITULO_MAX: usize = 80;
+pub const TITULO_MAX: usize = 80;
 
 impl Deck {
     /// Título deducido del primer mensaje, mientras el usuario no ponga otro.
@@ -355,6 +355,21 @@ impl Deck {
             .child(
                 opcion("m-renombrar", "Renombrar", "F2")
                     .on_click(cx.listener(move |d, _, w, cx| d.empezar_a_renombrar(i, w, cx))),
+            )
+            .child(
+                opcion(
+                    "m-modo",
+                    if p.tui.is_some() {
+                        "Pasar al chat"
+                    } else {
+                        "Pasar a la terminal"
+                    },
+                    "",
+                )
+                .on_click(cx.listener(move |d, _, w, cx| {
+                    d.elegir_pestana(i, w, cx);
+                    d.cambiar_de_modo(w, cx)
+                })),
             )
             .child(opcion("m-ruta", "Copiar la ruta", "").on_click(cx.listener(
                 move |d, _, _, cx| {

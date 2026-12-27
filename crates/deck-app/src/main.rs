@@ -16,6 +16,7 @@ mod capas;
 mod centro;
 mod chat;
 mod componentes;
+mod consolas;
 mod conversacion;
 mod detalle;
 mod entrada;
@@ -31,6 +32,7 @@ mod resaltado;
 mod salud;
 mod sucesos;
 mod tema;
+mod terminal;
 mod ventana;
 
 use std::path::PathBuf;
@@ -81,6 +83,7 @@ fn iniciar(
     cx.bind_keys(campo::atajos());
     cx.bind_keys(ordenes::atajos());
 
+    let almacen = std::sync::Arc::new(Store::en(store.dir())?);
     let (gestor, apartado, eventos) = Deck::crear_gestor(store, cx)?;
     cx.set_global(app::tema_de(&gestor.estado().ajustes));
 
@@ -102,16 +105,19 @@ fn iniciar(
         let deck = cx.new(|cx| {
             Deck::nuevo(
                 gestor,
-                apartado,
-                eventos,
-                ordenes_bandeja,
+                app::Arranque {
+                    almacen,
+                    apartado,
+                    eventos,
+                    ordenes_bandeja,
+                },
                 carpeta,
                 window,
                 cx,
             )
         });
         let d = deck.clone();
-        window.on_window_should_close(cx, move |_, cx| d.update(cx, |d, _| d.cerrar_ventana()));
+        window.on_window_should_close(cx, move |_, cx| d.update(cx, |d, cx| d.cerrar_ventana(cx)));
         deck
     });
     cx.spawn(async move |cx| {

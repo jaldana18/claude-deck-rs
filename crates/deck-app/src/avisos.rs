@@ -61,6 +61,9 @@ impl Deck {
             let Some(p) = self.pestanas.iter().find(|p| p.id == s.pestana) else {
                 return false;
             };
+            if s.permiso.is_none() && a.resta.is_none() {
+                return p.estado().0 == Estado::EsperaPermiso;
+            }
             s.permiso.as_ref().is_none_or(|id| {
                 p.sesion
                     .as_ref()

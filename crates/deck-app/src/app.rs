@@ -12,7 +12,8 @@ use deck_core::{
     Actividad, Adjunto, Cambio, Comando, Decision, ErrorGestor, Evento, Gestor, Lanzador,
     PRINCIPAL, Sesion, SesionEnDisco, Tarjeta,
 };
-use deck_store::{PestanaGuardada, Store, Workspace};
+use deck_hooks::ServidorHooks;
+use deck_store::{ModoPestana, PestanaGuardada, Store, Workspace};
 use gpui::{prelude::*, *};
 use serde_json::{Value, json};
 
@@ -20,11 +21,13 @@ use crate::avisos::Aviso;
 use crate::bandeja::{self, DeBandeja};
 use crate::campo::{Campo, EventoCampo};
 use crate::capas::FilaCapa;
+use crate::consolas::Tui;
 use crate::markdown;
 use crate::presentacion::{self as pr, Fila, Linea, Tipo, Vista as Vistazo};
 use crate::rastreo::Rastreo;
 use crate::sucesos::{Clase, Suceso, Vistos};
 use crate::tema::{Estado, Tema};
+use crate::terminal::VistaTerminal;
 
 pub const CHAT_MIN: f32 = 420.;
 pub const CHAT_MAX: f32 = 900.;
@@ -157,6 +160,27 @@ impl Seleccion {
     }
 }
 
+/// Lo que se prepara antes de abrir la ventana.
+pub struct Arranque {
+    pub almacen: Arc<Store>,
+    /// Dónde quedó un estado ilegible, si lo había.
+    pub apartado: Option<PathBuf>,
+    pub eventos: Receiver<Evento>,
+    pub ordenes_bandeja: Receiver<DeBandeja>,
+}
+
+/// Los de la barra lateral: solo uno abierto a la vez.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Panel {
+    Salud,
+    Ramas,
+    Sprint,
+    Terminal,
+}
+
+/// Segundos entre dos guardados del historial de las terminales.
+const GUARDAR_HISTORIAL: u64 = 15;
+
 pub struct Pestana {
     pub id: String,
     pub titulo: String,
@@ -189,6 +213,10 @@ pub struct Pestana {
     pub borrador: String,
     pub adjuntos: Vec<Adjunto>,
     pub busqueda: Option<Busqueda>,
+    /// Solo en las pestañas de terminal: la TUI de `claude`.
+    pub tui: Option<Tui>,
+    pub consolas: Vec<Entity<VistaTerminal>>,
+    pub consola: usize,
     /// Lo que hay que buscar en cuanto se pinte la conversación.
     pub buscar_al_conectar: Option<String>,
 
@@ -264,6 +292,9 @@ impl Pestana {
             borrador: String::new(),
             adjuntos: Vec::new(),
             busqueda: None,
+            tui: None,
+            consolas: Vec::new(),
+            consola: 0,
             buscar_al_conectar: None,
             vistos: Vistos::default(),
             filas: Vec::new(),
@@ -289,6 +320,9 @@ impl Pestana {
     pub fn estado(&self) -> (Estado, &'static str) {
         if self.error.is_some() {
             return (Estado::Error, Estado::Error.nombre());
+        }
+        if let Some(t) = &self.tui {
+            return t.estado();
         }
         match &self.sesion {
             Some(s) => pr::estado_pestana(&s.actividad(), self.detenida),
@@ -419,7 +453,10 @@ pub struct Deck {
     pub activa: usize,
     pub ancho_chat: f32,
     pub arrastrando: bool,
-    pub salud: bool,
+    pub panel: Option<Panel>,
+    pub consola_alta: bool,
+    pub hooks: Option<ServidorHooks>,
+    pub almacen: Arc<Store>,
     pub centro: bool,
     pub centro_por_proyecto: bool,
     pub registro: VecDeque<Suceso>,
@@ -490,9 +527,12 @@ impl Deck {
 
     pub fn nuevo(
         gestor: Gestor,
-        apartado: Option<PathBuf>,
-        eventos: Receiver<Evento>,
-        ordenes_bandeja: Receiver<DeBandeja>,
+        Arranque {
+            almacen,
+            apartado,
+            eventos,
+            ordenes_bandeja,
+        }: Arranque,
         carpeta: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -520,7 +560,10 @@ impl Deck {
                 .map_or(CHAT_DEFECTO, |v| v as f32)
                 .clamp(CHAT_MIN, CHAT_MAX),
             arrastrando: false,
-            salud: false,
+            panel: None,
+            consola_alta: false,
+            hooks: None,
+            almacen,
             centro: false,
             centro_por_proyecto: false,
             registro: VecDeque::new(),
@@ -582,6 +625,15 @@ impl Deck {
         d.recientes
             .extend(d.pestanas.get(d.activa).map(|p| p.id.clone()));
         d.escuchar(eventos, cx);
+        d.escuchar_hooks(cx);
+        d.podar_historiales();
+        for g in estado
+            .pestanas
+            .iter()
+            .filter(|g| g.modo == ModoPestana::Terminal)
+        {
+            d.abrir_tui(g, cx);
+        }
         d.latir(cx);
         bandeja::vestir(d.hwnd);
         bandeja::activar(ajustes.get("bandeja").and_then(Value::as_bool) == Some(true));
@@ -597,7 +649,7 @@ impl Deck {
                 let r = this.update(cx, |d, cx| match o {
                     DeBandeja::Mostrar => bandeja::mostrar(d.hwnd),
                     DeBandeja::Salir => {
-                        d.despedir();
+                        d.despedir(cx);
                         cx.quit()
                     }
                 });
@@ -664,10 +716,15 @@ impl Deck {
     /// Los relojes de lo que está en curso avanzan cada segundo.
     fn latir(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
+            let mut latidos = 0u64;
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let r = this.update(cx, |d, cx| {
                     d.envejecer_avisos(Duration::from_secs(1), cx);
+                    latidos += 1;
+                    if latidos.is_multiple_of(GUARDAR_HISTORIAL) {
+                        d.guardar_historiales(false, cx);
+                    }
                     let late = if d.centro {
                         d.pestanas.iter().any(Pestana::ocupada)
                     } else {
@@ -782,7 +839,11 @@ impl Deck {
 
     pub fn enfocar(&self, window: &mut Window, cx: &mut Context<Self>) {
         let foco = match self.actual() {
-            Some(p) if !self.centro => p.campo.focus_handle(cx),
+            Some(p) if !self.centro => match (self.consola_visible(), &p.tui) {
+                (Some(c), _) => c.focus_handle(cx),
+                (None, Some(t)) => t.vista.focus_handle(cx),
+                _ => p.campo.focus_handle(cx),
+            },
             _ => self.foco.clone(),
         };
         window.focus(&foco, cx);
@@ -935,6 +996,9 @@ impl Deck {
     }
 
     fn lanzar(&mut self, g: PestanaGuardada, cx: &mut Context<Self>) {
+        if g.modo == ModoPestana::Terminal {
+            return self.abrir_tui(&g, cx);
+        }
         let id = g.id.clone();
         let gestor = self.gestor.clone();
         let tarea = cx
@@ -1011,12 +1075,10 @@ impl Deck {
         cx.notify();
     }
 
-    /// Al salir se cierra la entrada de cada CLI para que termine por su
-    /// cuenta y deje el transcript completo.
     /// Con el modo bandeja, cerrar la ventana solo la esconde.
-    pub fn cerrar_ventana(&mut self) -> bool {
+    pub fn cerrar_ventana(&mut self, cx: &mut Context<Self>) -> bool {
         if !bandeja::activa() {
-            self.despedir();
+            self.despedir(cx);
             return true;
         }
         bandeja::ocultar(self.hwnd);
@@ -1032,7 +1094,10 @@ impl Deck {
         false
     }
 
-    pub fn despedir(&self) {
+    /// Al salir se cierra la entrada de cada CLI para que termine por su
+    /// cuenta y deje el transcript completo.
+    pub fn despedir(&mut self, cx: &mut Context<Self>) {
+        self.guardar_historiales(true, cx);
         bandeja::activar(false);
         for p in &self.pestanas {
             if let Some(s) = &p.sesion {
@@ -1217,7 +1282,7 @@ impl Deck {
             p.lista.remeasure();
             p.visor = None;
         }
-        self.guardar_disposicion();
+        self.guardar_disposicion(cx);
         cx.notify();
     }
 
@@ -1229,10 +1294,14 @@ impl Deck {
         self.elegir_vista(v, cx);
     }
 
-    fn guardar_disposicion(&mut self) {
+    pub fn guardar_disposicion(&mut self, cx: &App) {
         let Some(p) = self.actual() else { return };
         let id = p.id.clone();
-        let d = json!({ "vista": p.vista.clave(), "solo_chat": p.solo_chat });
+        let d = json!({
+            "vista": p.vista.clave(),
+            "solo_chat": p.solo_chat,
+            "consolas": p.consolas.iter().map(|c| c.read(cx).id.clone()).collect::<Vec<_>>(),
+        });
         self.persistir(|e| {
             if let Some(w) = e.workspaces.iter_mut().find(|w| w.pestanas.contains(&id)) {
                 w.disposicion = d;
@@ -1246,7 +1315,7 @@ impl Deck {
             // El ancho de lectura cambia y con él todas las alturas.
             p.lista.remeasure();
         }
-        self.guardar_disposicion();
+        self.guardar_disposicion(cx);
         cx.notify();
     }
 
