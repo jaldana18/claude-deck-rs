@@ -339,8 +339,16 @@ impl Deck {
                 .flex()
                 .child(self.chat(p, a, ancho, t, window, cx));
         }
-        let salud = self.panel == Some(Panel::Salud);
-        let panel = if salud { crate::salud::ANCHO } else { 0. };
+        let lateral = match self.panel {
+            Some(Panel::Salud) => a.map(|a| self.panel_salud(p, a, t, cx)),
+            Some(Panel::Ramas) => Some(self.panel_ramas(p, t)),
+            _ => None,
+        };
+        let panel = if lateral.is_some() {
+            crate::salud::ANCHO
+        } else {
+            0.
+        };
         let consola = (self.panel == Some(Panel::Terminal))
             .then(|| self.panel_terminal(p, t, cx))
             .flatten();
@@ -358,6 +366,7 @@ impl Deck {
                         .child(self.cuerpo_tui(p, tui, t, cx))
                         .children(consola),
                 )
+                .children(lateral)
                 .child(self.barra_lateral(a, t, cx));
         }
         let amplio = p.vista == Vista::Amplio;
@@ -443,9 +452,7 @@ impl Deck {
                     .child(arriba)
                     .children(consola),
             )
-            .when(salud, |d| {
-                d.children(a.map(|a| self.panel_salud(p, a, t, cx)))
-            })
+            .children(lateral)
             .child(self.barra_lateral(a, t, cx))
     }
 

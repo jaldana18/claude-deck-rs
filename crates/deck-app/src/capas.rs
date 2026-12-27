@@ -54,7 +54,7 @@ impl Deck {
             self.capa = None;
             return self.enfocar(window, cx);
         }
-        if capa == Capa::Autocompactado && self.actual().is_none() {
+        if matches!(capa, Capa::Autocompactado | Capa::Config) && self.actual().is_none() {
             return;
         }
         self.capa = Some(capa);
@@ -69,7 +69,10 @@ impl Deck {
     }
 
     pub fn capa_con_foco_propio(&self) -> bool {
-        matches!(self.capa, Some(Capa::Atajos | Capa::Autocompactado))
+        matches!(
+            self.capa,
+            Some(Capa::Atajos | Capa::Autocompactado | Capa::Config)
+        )
     }
 
     fn cargar_sesiones(&mut self, cx: &mut Context<Self>) {
@@ -240,6 +243,7 @@ impl Deck {
             Capa::Paleta | Capa::Sesiones => self.panel_lista(capa, t, cx),
             Capa::Atajos => self.panel_atajos(t, cx),
             Capa::Autocompactado => self.panel_autocompactado(t, cx)?,
+            Capa::Config => self.panel_config(t, cx)?,
         };
         Some(
             velo(t)
@@ -764,7 +768,7 @@ fn coincide_sesion(s: &SesionEnDisco, q: &str) -> bool {
         )
 }
 
-fn marco(ancho: f32, t: &Tema) -> Div {
+pub fn marco(ancho: f32, t: &Tema) -> Div {
     div()
         .w(px(ancho))
         .max_w(relative(0.94))
@@ -777,7 +781,7 @@ fn marco(ancho: f32, t: &Tema) -> Div {
         .shadow_lg()
 }
 
-fn titulo_capa(titulo: &'static str, t: &Tema, cx: &mut Context<Deck>) -> Div {
+pub fn titulo_capa(titulo: impl Into<SharedString>, t: &Tema, cx: &mut Context<Deck>) -> Div {
     div()
         .h(px(52.))
         .flex_none()
@@ -791,7 +795,7 @@ fn titulo_capa(titulo: &'static str, t: &Tema, cx: &mut Context<Deck>) -> Div {
                 .text_size(px(texto::TITULO_2.0))
                 .line_height(px(texto::TITULO_2.1))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(titulo),
+                .child(titulo.into()),
         )
         .child(
             boton_icono("cerrar-capa", "ui/cerrar.svg", 10., "Cerrar (Esc)", t).on_click(

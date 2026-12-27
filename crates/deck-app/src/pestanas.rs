@@ -379,6 +379,14 @@ impl Deck {
                 },
             )))
             .child(
+                opcion("m-config", "Configuración del proyecto", "Ctrl Mayús G").on_click(
+                    cx.listener(move |d, _, w, cx| {
+                        d.elegir_pestana(i, w, cx);
+                        d.abrir_config(w, cx)
+                    }),
+                ),
+            )
+            .child(
                 opcion("m-sesiones", "Todas las sesiones", "Ctrl Mayús H").on_click(cx.listener(
                     |d, _, w, cx| {
                         d.menu = None;

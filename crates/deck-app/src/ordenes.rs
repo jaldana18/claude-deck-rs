@@ -37,6 +37,8 @@ pub enum Orden {
     ModoBandeja,
     Terminal,
     NuevaTerminal,
+    Ramas,
+    Config,
     CambiarModo,
     Salud,
     Tema,
@@ -94,6 +96,12 @@ pub const TABLA: &[Entrada] = &[
         GENERAL,
         "Cambiar tema claro u oscuro",
         &["ctrl-shift-l"],
+    ),
+    e(
+        Orden::Config,
+        GENERAL,
+        "Configuración del proyecto",
+        &["ctrl-shift-g"],
     ),
     e(
         Orden::ModoBandeja,
@@ -232,6 +240,7 @@ pub const TABLA: &[Entrada] = &[
         "Consola del proyecto",
         &["ctrl-ñ", "ctrl-`"],
     ),
+    e(Orden::Ramas, VISTAS, "Ramas y commits", &["ctrl-shift-r"]),
     e(Orden::Centro, VISTAS, "Centro de mando", &["ctrl-0"]),
     e(
         Orden::Salud,
@@ -346,6 +355,8 @@ impl Orden {
                 | Orden::VistaDetalle
                 | Orden::Salud
                 | Orden::Terminal
+                | Orden::Ramas
+                | Orden::Config
                 | Orden::CambiarModo
                 | Orden::BuscarEnChat
                 | Orden::IrAlFinal
@@ -376,6 +387,8 @@ impl Deck {
             Orden::Sesiones => self.alternar_capa(Capa::Sesiones, window, cx),
             Orden::Atajos => self.alternar_capa(Capa::Atajos, window, cx),
             Orden::Terminal => self.alternar_panel(Panel::Terminal, window, cx),
+            Orden::Ramas => self.alternar_panel(Panel::Ramas, window, cx),
+            Orden::Config => self.abrir_config(window, cx),
             Orden::NuevaTerminal => self.nueva_terminal(window, cx),
             Orden::CambiarModo => self.cambiar_de_modo(window, cx),
             Orden::ModoBandeja => self.alternar_bandeja(cx),

@@ -21,9 +21,11 @@ use crate::avisos::Aviso;
 use crate::bandeja::{self, DeBandeja};
 use crate::campo::{Campo, EventoCampo};
 use crate::capas::FilaCapa;
+use crate::configuracion::Configuracion;
 use crate::consolas::Tui;
 use crate::markdown;
 use crate::presentacion::{self as pr, Fila, Linea, Tipo, Vista as Vistazo};
+use crate::ramas::{self, Repositorio};
 use crate::rastreo::Rastreo;
 use crate::sucesos::{Clase, Suceso, Vistos};
 use crate::tema::{Estado, Tema};
@@ -81,6 +83,7 @@ pub enum Capa {
     Sesiones,
     Atajos,
     Autocompactado,
+    Config,
 }
 
 /// Comando con barra que anuncia el CLI.
@@ -455,6 +458,9 @@ pub struct Deck {
     pub arrastrando: bool,
     pub panel: Option<Panel>,
     pub consola_alta: bool,
+    pub repositorio: Option<Repositorio>,
+    pub leyendo_ramas: bool,
+    pub config: Configuracion,
     pub hooks: Option<ServidorHooks>,
     pub almacen: Arc<Store>,
     pub centro: bool,
@@ -562,6 +568,9 @@ impl Deck {
             arrastrando: false,
             panel: None,
             consola_alta: false,
+            repositorio: None,
+            leyendo_ramas: false,
+            config: Configuracion::default(),
             hooks: None,
             almacen,
             centro: false,
@@ -722,6 +731,9 @@ impl Deck {
                 let r = this.update(cx, |d, cx| {
                     d.envejecer_avisos(Duration::from_secs(1), cx);
                     latidos += 1;
+                    if latidos.is_multiple_of(ramas::REFRESCO) && d.ventana_activa {
+                        d.leer_ramas(cx);
+                    }
                     if latidos.is_multiple_of(GUARDAR_HISTORIAL) {
                         d.guardar_historiales(false, cx);
                     }
@@ -886,6 +898,7 @@ impl Deck {
                 .map(|w| w.nombre.clone());
         });
         self.podar_avisos();
+        self.al_abrir_panel(cx);
         self.enfocar(window, cx);
         cx.notify();
     }

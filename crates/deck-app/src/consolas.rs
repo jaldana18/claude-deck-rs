@@ -254,11 +254,18 @@ impl Deck {
     pub fn alternar_panel(&mut self, panel: Panel, window: &mut Window, cx: &mut Context<Self>) {
         self.salir_de_solo_chat(cx);
         self.panel = (self.panel != Some(panel)).then_some(panel);
-        if self.panel == Some(Panel::Terminal) {
-            self.asegurar_consola(cx);
-        }
+        self.al_abrir_panel(cx);
         self.enfocar(window, cx);
         cx.notify();
+    }
+
+    /// Lo que el panel abierto necesita de la pestaña a la vista.
+    pub fn al_abrir_panel(&mut self, cx: &mut Context<Self>) {
+        match self.panel {
+            Some(Panel::Terminal) => self.asegurar_consola(cx),
+            Some(Panel::Ramas) => self.leer_ramas(cx),
+            _ => {}
+        }
     }
 
     /// La primera vez que se abre el panel revive las consolas guardadas.

@@ -104,7 +104,14 @@ impl Deck {
                     .tooltip(pista_de("Salud de la sesión"))
                     .on_click(cx.listener(|d, _, w, cx| d.alternar_panel(Panel::Salud, w, cx))),
             )
-            .child(proximamente("ramas", "paneles/ramas.svg", "Ramas"))
+            .child(boton(
+                Panel::Ramas,
+                "ramas",
+                "paneles/ramas.svg",
+                "Ramas",
+                "Ramas y commits (Ctrl Mayús R)",
+                cx,
+            ))
             .child(proximamente("sprint", "paneles/sprint.svg", "Sprint"))
             .child(boton(
                 Panel::Terminal,
@@ -172,36 +179,9 @@ impl Deck {
         llenos.truncate(4);
         let ocupado = a.ocupado || p.parada;
 
-        div()
-            .id("panel-salud")
-            .w(px(ANCHO))
-            .flex_none()
-            .h_full()
-            .overflow_y_scroll()
-            .bg(t.panel)
-            .border_l_1()
-            .border_color(t.borde)
-            .px(px(16.))
-            .pb(px(14.))
-            .flex()
-            .flex_col()
-            .gap(px(9.))
-            .text_size(px(12.))
-            .text_color(t.texto_2)
+        panel_lateral("panel-salud", t)
             .child(
-                div()
-                    .h(px(40.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.texto)
-                            .child("Salud"),
-                    )
+                cabecera_panel("Salud", "", t)
                     .child(div().font_weight(peso).text_color(color_nota).child(nota)),
             )
             .child(
@@ -335,6 +315,46 @@ impl Deck {
                 }))
             })
     }
+}
+
+/// Caja común de los paneles que se abren junto a la barra lateral.
+pub fn panel_lateral(id: &'static str, t: &Tema) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w(px(ANCHO))
+        .flex_none()
+        .h_full()
+        .overflow_y_scroll()
+        .bg(t.panel)
+        .border_l_1()
+        .border_color(t.borde)
+        .px(px(16.))
+        .pb(px(14.))
+        .flex()
+        .flex_col()
+        .gap(px(9.))
+        .text_size(px(12.))
+        .text_color(t.texto_2)
+}
+
+pub fn cabecera_panel(titulo: &str, nota: &str, t: &Tema) -> Div {
+    div()
+        .h(px(40.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(10.))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.texto)
+                .child(titulo.to_owned()),
+        )
+        .children((!nota.is_empty()).then(|| div().flex_none().child(nota.to_owned())))
 }
 
 /// Anillo del porcentaje de contexto.
