@@ -167,7 +167,11 @@ impl Conexion {
     }
 
     pub async fn inicializar(&self) -> Result<Value, Error> {
-        self.control(&PeticionControl::Initialize).await
+        self.control(&PeticionControl::Initialize {
+            reenviar_texto_subagentes: true,
+            detener_por_tarea: true,
+        })
+        .await
     }
 
     pub async fn interrumpir(&self) -> Result<(), Error> {
@@ -186,8 +190,27 @@ impl Conexion {
             .map(drop)
     }
 
+    /// Detiene un subagente u otra tarea. El CLI responde con éxito aunque el
+    /// `task_id` no exista: la confirmación real es `task_updated`.
+    pub async fn detener_tarea(&self, task_id: &str) -> Result<(), Error> {
+        self.control(&PeticionControl::StopTask {
+            task_id: task_id.to_owned(),
+        })
+        .await
+        .map(drop)
+    }
+
+    /// Cambia ajustes de Claude Code en vivo, solo para esta sesión.
+    pub async fn aplicar_ajustes(&self, ajustes: Value) -> Result<(), Error> {
+        self.control(&PeticionControl::ApplyFlagSettings { settings: ajustes })
+            .await
+            .map(drop)
+    }
+
+    /// Ocupación de la ventana de contexto. No llama a la API.
     pub async fn uso_contexto(&self) -> Result<Value, Error> {
-        self.control(&PeticionControl::GetContextUsage).await
+        self.control(&PeticionControl::GetContextUsage { detail: "summary" })
+            .await
     }
 
     /// Envía un mensaje de usuario con solo texto.

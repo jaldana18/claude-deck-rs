@@ -12,7 +12,16 @@ use serde_json::{Value, json};
 #[serde(tag = "subtype", rename_all = "snake_case")]
 pub enum PeticionControl {
     /// Handshake inicial: la respuesta trae modelos, comandos, agentes y cuenta.
-    Initialize,
+    Initialize {
+        /// Reenviar también el texto y el pensamiento de los subagentes; sin
+        /// esto solo llegan sus llamadas a herramientas.
+        #[serde(rename = "forwardSubagentText")]
+        reenviar_texto_subagentes: bool,
+        /// Declarar que se puede detener cada subagente por separado: así
+        /// `interrupt` no mata los que siguen en segundo plano.
+        #[serde(rename = "perTaskStopAffordance")]
+        detener_por_tarea: bool,
+    },
     Interrupt,
     SetPermissionMode {
         mode: ModoPermisos,
@@ -25,7 +34,14 @@ pub enum PeticionControl {
     SetMaxThinkingTokens {
         max_thinking_tokens: Option<u64>,
     },
-    GetContextUsage,
+    GetContextUsage {
+        /// `summary` responde con estimaciones locales, sin llamar a la API.
+        detail: &'static str,
+    },
+    /// Cambia ajustes en vivo, solo para esta sesión (no toca `settings.json`).
+    ApplyFlagSettings {
+        settings: Value,
+    },
     StopTask {
         task_id: String,
     },
@@ -171,6 +187,24 @@ impl DecisionPermiso {
         DecisionPermiso::Permitir {
             entrada: None,
             permisos: permiso.permission_suggestions.clone(),
+        }
+    }
+
+    /// Respuesta a `AskUserQuestion`: pregunta (texto literal) → respuesta. El
+    /// CLI la espera dentro de la entrada de la herramienta.
+    pub fn responder_preguntas(
+        permiso: &PermisoSolicitado,
+        respuestas: impl IntoIterator<Item = (String, String)>,
+    ) -> Self {
+        let mut entrada = permiso.input.clone();
+        entrada["answers"] = respuestas
+            .into_iter()
+            .map(|(p, r)| (p, Value::String(r)))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+        DecisionPermiso::Permitir {
+            entrada: Some(entrada),
+            permisos: None,
         }
     }
 
