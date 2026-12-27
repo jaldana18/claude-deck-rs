@@ -27,7 +27,7 @@ while true; do
   n=$(tasklist //FO CSV //NH 2>/dev/null | grep -ciE '^"(cargo|rustc)\.exe"' || true)
   [ "$n" -gt 0 ] && cargo=ocupado || cargo=libre
   if [ "$cargo" != "$prev_cargo" ]; then
-    echo "CARGO $cargo ($n procesos cargo/rustc)"
+    :
     prev_cargo=$cargo
   fi
 
