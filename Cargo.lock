@@ -890,7 +890,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "deck-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-channel",
  "claude-protocol",
@@ -901,6 +901,7 @@ dependencies = [
  "deck-pty",
  "deck-sprint",
  "deck-store",
+ "embed-resource",
  "futures-lite",
  "gpui",
  "gpui_platform",
@@ -909,6 +910,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "serde_json",
+ "sha2",
  "unicode-segmentation",
  "windows-sys 0.61.2",
 ]
@@ -2398,6 +2400,15 @@ checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
 dependencies = [
  "block-padding",
  "hybrid-array",
+]
+
+[[package]]
+name = "instalador"
+version = "0.0.0"
+dependencies = [
+ "embed-resource",
+ "windows 0.62.2",
+ "winreg",
 ]
 
 [[package]]
