@@ -194,10 +194,20 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "claude-protocol",
+ "deck-store",
  "futures-lite",
  "serde",
  "serde_json",
  "smol",
+ "thiserror",
+]
+
+[[package]]
+name = "deck-store"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

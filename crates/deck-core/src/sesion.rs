@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, RwLock};
-use std::time::Instant;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_channel::{Receiver, Sender};
 use claude_protocol::{
@@ -93,18 +93,30 @@ impl Sesion {
         lanzar: Lanzador,
         eventos: Sender<Evento>,
     ) -> Result<Sesion, claude_protocol::Error> {
+        Sesion::iniciar_con(pestana, opciones, deck, Actividad::new(), lanzar, eventos)
+    }
+
+    /// Como `iniciar`, partiendo de una actividad ya reconstruida (p. ej. el
+    /// historial repintado desde el transcript al retomar).
+    pub fn iniciar_con(
+        pestana: impl Into<String>,
+        opciones: &OpcionesSesion,
+        deck: OpcionesDeck,
+        actividad: Actividad,
+        lanzar: Lanzador,
+        eventos: Sender<Evento>,
+    ) -> Result<Sesion, claude_protocol::Error> {
         let pestana = pestana.into();
         let (proceso, lector) = ProcesoClaude::lanzar(opciones)?;
         lanzar(Box::pin(lector));
 
-        let actividad = Arc::new(RwLock::new(Actividad::new()));
+        let actividad = Arc::new(RwLock::new(actividad));
         let (tx_comandos, rx_comandos) = async_channel::unbounded();
         let ctx = Contexto {
             pestana: pestana.clone(),
             conexion: proceso.conexion.clone(),
             actividad: actividad.clone(),
             eventos,
-            inicio: Instant::now(),
             deck,
         };
 
@@ -148,13 +160,12 @@ struct Contexto {
     conexion: Conexion,
     actividad: Arc<RwLock<Actividad>>,
     eventos: Sender<Evento>,
-    inicio: Instant,
     deck: OpcionesDeck,
 }
 
 impl Contexto {
     fn ms(&self) -> u64 {
-        self.inicio.elapsed().as_millis() as u64
+        ahora_ms()
     }
 
     fn emitir(&self, e: Evento) {
@@ -194,6 +205,8 @@ impl Contexto {
                 self.enviar_texto("/compact").await;
             }
         }
+        let cambios = self.actividad.write().unwrap().cerrar_abiertas(self.ms());
+        self.cambios(cambios);
         let codigo = proceso.esperar().await.ok().and_then(|s| s.code());
         self.emitir(Evento::Terminada {
             pestana: self.pestana.clone(),
@@ -272,4 +285,11 @@ impl Contexto {
         self.cambios(cambios);
         Ok(())
     }
+}
+
+pub(crate) fn ahora_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }

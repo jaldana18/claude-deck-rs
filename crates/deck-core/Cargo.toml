@@ -8,10 +8,12 @@ license.workspace = true
 
 [dependencies]
 claude-protocol = { path = "../claude-protocol" }
+deck-store = { path = "../deck-store" }
 serde.workspace = true
 serde_json.workspace = true
 async-channel.workspace = true
 futures-lite.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 smol.workspace = true

@@ -610,6 +610,16 @@ impl Actividad {
         c.push(Cambio::Permisos);
     }
 
+    /// Marca como interrumpido lo que sigue abierto (tarjetas, subagentes,
+    /// permisos): al retomar una sesión o si el proceso de `claude` muere.
+    pub fn cerrar_abiertas(&mut self, ms: u64) -> Vec<Cambio> {
+        let mut c = Vec::new();
+        self.cortar_en_curso(ms, &mut c);
+        self.en_curso.clear();
+        self.poner_ocupado(false, &mut c);
+        c
+    }
+
     /// Un turno que no terminó bien deja interrumpido lo que seguía abierto.
     fn cortar_en_curso(&mut self, ms: u64, c: &mut Vec<Cambio>) {
         for t in self.tarjetas.iter_mut().filter(|t| !t.estado.terminada()) {

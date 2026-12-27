@@ -147,11 +147,15 @@ como cliente MCP mínimo por stdio en un crate propio cuando se aborde el widget
 1. **`claude-protocol`** ✅ — tipos, proceso, control y tests contra los fixtures, más
    el ejemplo `sonda` (`cargo run -p claude-protocol --example sonda`), probado contra
    el CLI real.
-2. **`deck-core`** ✅ (falta el gestor de varias pestañas) — reductor de actividad
-   (árbol, tarjetas, permisos, salud, plan) probado con los cinco fixtures; `Sesion`
-   con la API Comando/Evento y autocompactado. Al cerrar stdin tras un turno
-   interrumpido, el CLI sale con código 1: no es un fallo.
-3. **`deck-store`** — persistencia, resurrección y repintado desde transcript.
+2. **`deck-core`** ✅ — reductor de actividad (árbol, tarjetas, permisos, salud, plan)
+   probado con los cinco fixtures; `Sesion` con la API Comando/Evento y
+   autocompactado; `Gestor` de pestañas. Al cerrar stdin tras un turno interrumpido,
+   el CLI sale con código 1: no es un fallo.
+3. **`deck-store`** ✅ — persistencia atómica (un archivo dañado se aparta y no impide
+   arrancar), resurrección con `--resume` y repintado desde el transcript. Probado de
+   punta a punta con `cargo run -p deck-core --example resurreccion`. Pendiente: el
+   repintado omite las líneas de subagentes del transcript (`isSidechain`), así que
+   al retomar el árbol solo muestra el agente principal.
 4. **`deck-config`, `deck-git`, `deck-hooks`.**
 5. **PTY, búsqueda global, notificaciones, sprint.**
 
