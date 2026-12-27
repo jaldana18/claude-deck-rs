@@ -39,6 +39,7 @@ conversación) con su estado. Reglas:
 | Terminal PowerShell integrada (ConPTY) | Terminado | Backend `deck-pty`/`deck-hooks`; frontend b937b1b (consola por proyecto y pestaña con la TUI de Claude). Sin probar: copiar/pegar, historial restaurado y avisos de atención por hooks. |
 | Búsqueda global de chats | Terminado | Frontend 4913e96 (paleta y panel de sesiones). |
 | Importar de Claude Deck v1 (pestañas, snippets, preferencias) y sesiones dormidas hasta abrirlas | En curso | Quién: subagente frontend. Las conversaciones ya se ven: son los transcripts de `~/.claude/projects` (comprobadas las 9 pestañas de v1). |
+| Actualizador por GitHub Releases (repo privado `jaldana18/claude-deck-rs`) y primera Release 0.1.0 | En curso | Quién: subagente frontend (actualizador), luego yo (merge a main, repo, Release). |
 | Acceso remoto desde el móvil | Encolado | Motivo: fuera de la primera versión por decisión del usuario. Desbloquea: decisión del usuario. La API Comando/Evento ya es serializable para añadirlo. |
 | Agente ODD para Claude Code | Terminado | Skill `odd` (`.claude/skills/odd/`) + subagente `odd-verificador`; `claude` los reconoce. Instalados a nivel de este proyecto; para usarlos en todos, copiarlos a `~/.claude/`. |
 
