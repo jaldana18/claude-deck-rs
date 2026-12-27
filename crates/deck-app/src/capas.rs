@@ -410,8 +410,12 @@ impl Deck {
                     .iter()
                     .find(|x| x.orden == *o)
                     .map_or("", |x| x.titulo);
-                let valor = (*o == Orden::SoloChatNuevas)
-                    .then(|| if self.solo_chat_nuevas { "Sí" } else { "No" }.to_owned());
+                let valor = match o {
+                    Orden::SoloChatNuevas => Some(self.solo_chat_nuevas),
+                    Orden::ModoBandeja => Some(crate::bandeja::activa()),
+                    _ => None,
+                }
+                .map(|si| if si { "Sí" } else { "No" }.to_owned());
                 fila.child(principal(titulo.into()))
                     .children(valor.map(nota))
                     .children(ordenes::tecla_de(*o).map(|k| tecla(k, &t)))

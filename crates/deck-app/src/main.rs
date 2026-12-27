@@ -9,6 +9,8 @@
 //! del usuario.
 
 mod app;
+mod avisos;
+mod bandeja;
 mod campo;
 mod capas;
 mod centro;
@@ -45,26 +47,40 @@ fn main() {
         .filter(|p| p.is_dir())
         .and_then(|p| std::path::absolute(p).ok());
 
+    let store = match std::env::var_os("DECK_DATOS") {
+        Some(d) => Store::en(d),
+        None => Store::por_defecto(),
+    };
+    let store = match store {
+        Ok(s) => s,
+        Err(e) => return eprintln!("no se pudo abrir el estado guardado: {e}"),
+    };
+    // Dos copias sobre los mismos datos se pisarían el estado.
+    let Some(ordenes_bandeja) = bandeja::iniciar(store.dir()) else {
+        return;
+    };
+
     gpui_platform::application()
         .with_assets(recursos::Recursos)
         .run(move |cx: &mut App| {
-            if let Err(e) = iniciar(carpeta, cx) {
+            if let Err(e) = iniciar(store, ordenes_bandeja, carpeta, cx) {
                 eprintln!("no se pudo iniciar Claude Deck: {e}");
                 cx.quit();
             }
         });
 }
 
-fn iniciar(carpeta: Option<PathBuf>, cx: &mut App) -> Result<()> {
+fn iniciar(
+    store: Store,
+    ordenes_bandeja: async_channel::Receiver<bandeja::DeBandeja>,
+    carpeta: Option<PathBuf>,
+    cx: &mut App,
+) -> Result<()> {
     recursos::cargar_fuentes(cx)?;
     cx.set_reduce_motion(!animaciones_de_windows());
     cx.bind_keys(campo::atajos());
     cx.bind_keys(ordenes::atajos());
 
-    let store = match std::env::var_os("DECK_DATOS") {
-        Some(d) => Store::en(d)?,
-        None => Store::por_defecto()?,
-    };
     let (gestor, apartado, eventos) = Deck::crear_gestor(store, cx)?;
     cx.set_global(app::tema_de(&gestor.estado().ajustes));
 
@@ -83,12 +99,19 @@ fn iniciar(carpeta: Option<PathBuf>, cx: &mut App) -> Result<()> {
         ..Default::default()
     };
     let ventana = cx.open_window(opciones, |window, cx| {
-        let deck = cx.new(|cx| Deck::nuevo(gestor, apartado, eventos, carpeta, window, cx));
-        let d = deck.clone();
-        window.on_window_should_close(cx, move |_, cx| {
-            d.read(cx).despedir();
-            true
+        let deck = cx.new(|cx| {
+            Deck::nuevo(
+                gestor,
+                apartado,
+                eventos,
+                ordenes_bandeja,
+                carpeta,
+                window,
+                cx,
+            )
         });
+        let d = deck.clone();
+        window.on_window_should_close(cx, move |_, cx| d.update(cx, |d, _| d.cerrar_ventana()));
         deck
     });
     cx.spawn(async move |cx| {

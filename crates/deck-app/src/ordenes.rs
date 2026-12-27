@@ -34,6 +34,7 @@ pub enum Orden {
     Detener,
     Compactar,
     Autocompactado,
+    ModoBandeja,
     Salud,
     Tema,
     Cerrar,
@@ -90,6 +91,12 @@ pub const TABLA: &[Entrada] = &[
         GENERAL,
         "Cambiar tema claro u oscuro",
         &["ctrl-shift-l"],
+    ),
+    e(
+        Orden::ModoBandeja,
+        GENERAL,
+        "Al cerrar la ventana, seguir en la bandeja",
+        &[],
     ),
     e(
         Orden::Cerrar,
@@ -331,6 +338,7 @@ impl Deck {
             Orden::Paleta => self.alternar_capa(Capa::Paleta, window, cx),
             Orden::Sesiones => self.alternar_capa(Capa::Sesiones, window, cx),
             Orden::Atajos => self.alternar_capa(Capa::Atajos, window, cx),
+            Orden::ModoBandeja => self.alternar_bandeja(cx),
             Orden::Autocompactado => self.alternar_capa(Capa::Autocompactado, window, cx),
             Orden::NuevaPestana => self.pedir_carpeta(window, cx),
             Orden::CerrarPestana => self.cerrar_pestana(self.activa, window, cx),

@@ -90,6 +90,10 @@ impl Render for Deck {
                         ),
                 )
             })
+            .children(
+                self.vista_avisos(&t, cx)
+                    .map(|a| deferred(a).with_priority(2)),
+            )
             .children(self.menu_pestana(&t, cx))
             .children(
                 self.vista_capa(&t, cx)

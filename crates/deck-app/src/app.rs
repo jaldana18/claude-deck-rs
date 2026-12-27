@@ -16,12 +16,14 @@ use deck_store::{PestanaGuardada, Store, Workspace};
 use gpui::{prelude::*, *};
 use serde_json::{Value, json};
 
+use crate::avisos::Aviso;
+use crate::bandeja::{self, DeBandeja};
 use crate::campo::{Campo, EventoCampo};
 use crate::capas::FilaCapa;
 use crate::markdown;
 use crate::presentacion::{self as pr, Fila, Linea, Tipo, Vista as Vistazo};
 use crate::rastreo::Rastreo;
-use crate::sucesos::{self, Clase, Suceso, Vistos};
+use crate::sucesos::{Clase, Suceso, Vistos};
 use crate::tema::{Estado, Tema};
 
 pub const CHAT_MIN: f32 = 420.;
@@ -435,6 +437,10 @@ pub struct Deck {
     pub cargando_sesiones: bool,
     pub rastreo: Rastreo,
 
+    pub avisos: Vec<Aviso>,
+    pub ventana_activa: bool,
+    pub hwnd: isize,
+
     /// Ids de pestaña, de la usada más recientemente a la que menos.
     pub recientes: Vec<String>,
     /// Con Ctrl Tab abierto, posición en el orden de uso.
@@ -453,6 +459,13 @@ pub fn ahora_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+fn manija(window: &Window) -> isize {
+    match raw_window_handle::HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+        Ok(raw_window_handle::RawWindowHandle::Win32(h)) => h.hwnd.get(),
+        _ => 0,
+    }
 }
 
 /// Lee los ajustes antes de abrir la ventana, para no parpadear de tema.
@@ -479,6 +492,7 @@ impl Deck {
         gestor: Gestor,
         apartado: Option<PathBuf>,
         eventos: Receiver<Evento>,
+        ordenes_bandeja: Receiver<DeBandeja>,
         carpeta: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -530,6 +544,9 @@ impl Deck {
             sesiones: Rc::default(),
             cargando_sesiones: false,
             rastreo: Rastreo::default(),
+            avisos: Vec::new(),
+            ventana_activa: window.is_window_active(),
+            hwnd: manija(window),
             recientes: Vec::new(),
             cambiador: None,
             cerradas: Vec::new(),
@@ -566,6 +583,30 @@ impl Deck {
             .extend(d.pestanas.get(d.activa).map(|p| p.id.clone()));
         d.escuchar(eventos, cx);
         d.latir(cx);
+        bandeja::vestir(d.hwnd);
+        bandeja::activar(ajustes.get("bandeja").and_then(Value::as_bool) == Some(true));
+        d.resumir_en_bandeja();
+        cx.observe_window_activation(window, |d, window, cx| {
+            d.ventana_activa = window.is_window_active();
+            d.podar_avisos();
+            cx.notify();
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            while let Ok(o) = ordenes_bandeja.recv().await {
+                let r = this.update(cx, |d, cx| match o {
+                    DeBandeja::Mostrar => bandeja::mostrar(d.hwnd),
+                    DeBandeja::Salir => {
+                        d.despedir();
+                        cx.quit()
+                    }
+                });
+                if r.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         d.restaurar(carpeta, window, cx);
         d.enfocar(window, cx);
         d
@@ -608,6 +649,8 @@ impl Deck {
                             d.retomar_pestana(&id, cx);
                         }
                     }
+                    d.podar_avisos();
+                    d.resumir_en_bandeja();
                     cx.notify();
                 });
                 if vivo.is_err() {
@@ -624,6 +667,7 @@ impl Deck {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let r = this.update(cx, |d, cx| {
+                    d.envejecer_avisos(Duration::from_secs(1), cx);
                     let late = if d.centro {
                         d.pestanas.iter().any(Pestana::ocupada)
                     } else {
@@ -707,10 +751,6 @@ impl Deck {
         }
     }
 
-    fn suceso(&mut self, s: Suceso) {
-        sucesos::registrar(&mut self.registro, s);
-    }
-
     fn conectar(&mut self, id: &str, r: Result<Sesion, ErrorGestor>, cx: &mut Context<Self>) {
         if let Some(p) = self.pestanas.iter_mut().find(|p| p.id == id) {
             p.respaldo_lanzado = p.respaldo.clone();
@@ -754,7 +794,7 @@ impl Deck {
         }
     }
 
-    fn ajustar(&mut self, clave: &str, v: Value) {
+    pub fn ajustar(&mut self, clave: &str, v: Value) {
         self.persistir(|e| {
             if !e.ajustes.is_object() {
                 e.ajustes = json!({});
@@ -784,6 +824,7 @@ impl Deck {
                 .find(|w| w.pestanas.contains(&id))
                 .map(|w| w.nombre.clone());
         });
+        self.podar_avisos();
         self.enfocar(window, cx);
         cx.notify();
     }
@@ -972,7 +1013,27 @@ impl Deck {
 
     /// Al salir se cierra la entrada de cada CLI para que termine por su
     /// cuenta y deje el transcript completo.
+    /// Con el modo bandeja, cerrar la ventana solo la esconde.
+    pub fn cerrar_ventana(&mut self) -> bool {
+        if !bandeja::activa() {
+            self.despedir();
+            return true;
+        }
+        bandeja::ocultar(self.hwnd);
+        let ya = |a: &Value| a.get("bandeja_explicada").is_some();
+        if !ya(&self.gestor.estado().ajustes) {
+            self.ajustar("bandeja_explicada", true.into());
+            bandeja::avisar(
+                "Claude Deck sigue abierto",
+                "Tus sesiones continúan. Haz clic en el icono para volver, o sal desde su menú.",
+                self.hwnd,
+            );
+        }
+        false
+    }
+
     pub fn despedir(&self) {
+        bandeja::activar(false);
         for p in &self.pestanas {
             if let Some(s) = &p.sesion {
                 s.enviar(Comando::Cerrar);
