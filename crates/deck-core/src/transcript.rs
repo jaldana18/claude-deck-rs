@@ -4,13 +4,17 @@
 //! El CLI no reenvía el historial al retomar con `--resume`, así que la vista
 //! se reconstruye pasando las líneas del transcript por el mismo reductor.
 
-use std::io;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use claude_protocol::Mensaje;
+use claude_protocol::mensajes::{Bloque, UsoModelo};
 use serde_json::{Value, json};
 
 use crate::actividad::Actividad;
+use crate::uso::UsoAgente;
 
 /// Mismo criterio que el CLI: todo lo que no es alfanumérico ni `-` pasa a `-`.
 pub fn codificar_proyecto(cwd: &Path) -> String {
@@ -37,44 +41,249 @@ pub fn ruta_transcript(cwd: &Path, session_id: &str) -> Option<PathBuf> {
     )
 }
 
+/// Un transcript puede pasar de 1 GB; se repinta solo su parte final.
+const MAX_PRINCIPAL: u64 = 32 * 1024 * 1024;
+const MAX_SUBAGENTE: u64 = 4 * 1024 * 1024;
+
+/// Reconstruye la actividad de una sesión guardada: la conversación, el
+/// trabajo de sus subagentes, el costo y los turnos. La ventana de contexto no
+/// está en el transcript: la sesión la pide al CLI al arrancar.
 pub fn repintar(ruta: &Path) -> io::Result<Actividad> {
-    Ok(repintar_texto(&std::fs::read_to_string(ruta)?))
+    let principal = leer_final(ruta, MAX_PRINCIPAL)?;
+    let subagentes = leer_subagentes(ruta);
+    let mut a = reconstruir(&principal, &subagentes);
+    a.salud.turnos = contar_turnos(BufReader::new(File::open(ruta)?))?;
+    Ok(a)
 }
 
-/// Solo la cadena principal: las líneas de subagentes (`isSidechain`) y las
-/// internas (`isMeta`) se omiten. Una línea ilegible se salta.
+/// Como `repintar`, sin subagentes.
 pub fn repintar_texto(texto: &str) -> Actividad {
-    let mut a = Actividad::new();
-    let mut ultimo_ms = 0;
-    for linea in texto.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(linea) else {
-            continue;
-        };
-        let tipo = v.get("type").and_then(Value::as_str).unwrap_or("");
-        if !matches!(tipo, "user" | "assistant")
-            || v.get("isSidechain").and_then(Value::as_bool) == Some(true)
-            || v.get("isMeta").and_then(Value::as_bool) == Some(true)
+    let mut a = reconstruir(texto.as_bytes(), &[]);
+    a.salud.turnos = contar_turnos(texto.as_bytes()).unwrap_or(0);
+    a
+}
+
+/// Transcript de un subagente (`<sesión>/subagents/agent-<task_id>.jsonl`).
+struct Subagente {
+    task_id: String,
+    /// Llamada `Agent` que lo lanzó.
+    tool_use_id: String,
+    terminado: bool,
+    ruta: PathBuf,
+}
+
+fn carpeta_subagentes(ruta: &Path) -> PathBuf {
+    ruta.with_extension("").join("subagents")
+}
+
+fn leer_subagentes(ruta: &Path) -> Vec<Subagente> {
+    let Ok(archivos) = std::fs::read_dir(carpeta_subagentes(ruta)) else {
+        return Vec::new();
+    };
+    archivos
+        .flatten()
+        .filter_map(|e| {
+            let nombre = e.file_name().into_string().ok()?;
+            let task_id = nombre.strip_prefix("agent-")?.strip_suffix(".meta.json")?;
+            let meta: Value = serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok()?;
+            Some(Subagente {
+                task_id: task_id.to_owned(),
+                tool_use_id: meta.get("toolUseId")?.as_str()?.to_owned(),
+                terminado: meta.get("finished").and_then(Value::as_bool) == Some(true),
+                ruta: e.path().with_file_name(format!("agent-{task_id}.jsonl")),
+            })
+        })
+        .collect()
+}
+
+/// Consumo de un subagente según su transcript; `None` si aún no existe.
+pub fn uso_de_subagente(ruta_sesion: &Path, task_id: &str) -> Option<UsoAgente> {
+    // El id viene del CLI y se usa como nombre de archivo.
+    if !task_id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return None;
+    }
+    let ruta = carpeta_subagentes(ruta_sesion).join(format!("agent-{task_id}.jsonl"));
+    let mut uso = UsoAgente::default();
+    let mut lector = BufReader::new(File::open(ruta).ok()?);
+    let mut linea = Vec::new();
+    while lector.read_until(b'\n', &mut linea).ok()? > 0 {
+        if contiene(&linea, br#""type":"assistant""#)
+            && let Some((Mensaje::Asistente(m), _)) = mensaje_de(&linea, Some(task_id))
+            && let (Some(modelo), Some(u)) = (&m.message.model, &m.message.usage)
         {
-            continue;
+            uso.anotar(m.message.id.as_deref(), modelo, u);
         }
-        let ms = v
-            .get("timestamp")
-            .and_then(Value::as_str)
-            .and_then(iso_a_ms)
-            .unwrap_or(ultimo_ms);
-        ultimo_ms = ms;
-        let mensaje = json!({
-            "type": tipo,
-            "message": v.get("message").cloned().unwrap_or(Value::Null),
-            "parent_tool_use_id": null,
-            "session_id": v.get("sessionId").cloned().unwrap_or(Value::Null),
-            "uuid": v.get("uuid").cloned().unwrap_or(Value::Null),
-            "tool_use_result": v.get("toolUseResult").cloned().unwrap_or(Value::Null),
-        });
-        a.aplicar(&Mensaje::desde_valor(mensaje), ms);
+        linea.clear();
+    }
+    uso.exacto = true;
+    Some(uso)
+}
+
+fn reconstruir(principal: &[u8], subagentes: &[Subagente]) -> Actividad {
+    let mut a = Actividad::new();
+    let mut linea_tiempo: Vec<(u64, Mensaje)> = Vec::new();
+    // Subagentes cuya llamada está en lo que se va a pintar.
+    let mut visibles: Vec<&Subagente> = Vec::new();
+    agregar(
+        principal,
+        None,
+        subagentes,
+        &mut linea_tiempo,
+        &mut visibles,
+    );
+    let mut i = 0;
+    while let Some(s) = visibles.get(i).copied() {
+        i += 1;
+        if let Ok(texto) = leer_final(&s.ruta, MAX_SUBAGENTE) {
+            // Un subagente puede haber lanzado otros: se añaden a la cola.
+            agregar(
+                &texto,
+                Some(&s.tool_use_id),
+                subagentes,
+                &mut linea_tiempo,
+                &mut visibles,
+            );
+        }
+    }
+    // Estable: a igual instante, primero quien lanza y después el lanzado.
+    linea_tiempo.sort_by_key(|(ms, _)| *ms);
+
+    let mut ultimo_ms = 0;
+    for (ms, m) in &linea_tiempo {
+        a.aplicar(m, *ms);
+        ultimo_ms = *ms;
+    }
+    for s in visibles {
+        // El final de uno en segundo plano no queda en la línea de su llamada.
+        if s.terminado {
+            let fin = Mensaje::desde_valor(json!({
+                "type": "system", "subtype": "task_updated",
+                "task_id": s.task_id, "patch": {"status": "completed"},
+            }));
+            a.aplicar(&fin, a.fin_de(&s.tool_use_id).unwrap_or(ultimo_ms));
+        }
     }
     a.cerrar_abiertas(ultimo_ms);
+    if let Some((total, por_modelo)) = ultimo_costo(principal) {
+        a.fijar_costo(total, &por_modelo);
+    }
     a
+}
+
+fn agregar<'a>(
+    texto: &[u8],
+    padre: Option<&str>,
+    subagentes: &'a [Subagente],
+    linea_tiempo: &mut Vec<(u64, Mensaje)>,
+    visibles: &mut Vec<&'a Subagente>,
+) {
+    let mut ultimo_ms = 0;
+    for linea in texto.split(|b| *b == b'\n') {
+        let Some((m, ms)) = mensaje_de(linea, padre) else {
+            continue;
+        };
+        ultimo_ms = ms.unwrap_or(ultimo_ms);
+        if let Mensaje::Asistente(x) = &m {
+            for b in &x.message.content {
+                if let Bloque::UsoHerramienta { id, .. } = b
+                    && let Some(s) = subagentes.iter().find(|s| s.tool_use_id == *id)
+                    && !visibles.iter().any(|v| v.tool_use_id == *id)
+                {
+                    visibles.push(s);
+                }
+            }
+        }
+        linea_tiempo.push((ultimo_ms, m));
+    }
+}
+
+/// Traduce una línea del transcript al mensaje que habría llegado por stdout.
+/// Se saltan las ilegibles y las internas (`isMeta`).
+fn mensaje_de(linea: &[u8], padre: Option<&str>) -> Option<(Mensaje, Option<u64>)> {
+    const TIPOS: [&[u8]; 3] = [
+        br#""type":"user""#,
+        br#""type":"assistant""#,
+        br#""subtype":"compact_boundary""#,
+    ];
+    if !TIPOS.iter().any(|t| contiene(linea, t)) {
+        return None;
+    }
+    let mut v: Value = serde_json::from_slice(linea).ok()?;
+    let si = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
+    if si("isMeta") || (padre.is_none() && si("isSidechain")) {
+        return None;
+    }
+    let ms = v
+        .get("timestamp")
+        .and_then(Value::as_str)
+        .and_then(iso_a_ms);
+    let tipo = v.get("type")?.as_str()?.to_owned();
+    let mensaje = match tipo.as_str() {
+        "user" | "assistant" => json!({
+            "type": tipo,
+            "message": v["message"].take(),
+            "parent_tool_use_id": padre,
+            "session_id": v["sessionId"].take(),
+            "uuid": v["uuid"].take(),
+            "tool_use_result": v["toolUseResult"].take(),
+        }),
+        "system" => json!({ "type": "system", "subtype": v["subtype"].take() }),
+        _ => return None,
+    };
+    Some((Mensaje::desde_valor(mensaje), ms))
+}
+
+fn ultimo_costo(texto: &[u8]) -> Option<(f64, HashMap<String, UsoModelo>)> {
+    let linea = texto
+        .rsplit(|b| *b == b'\n')
+        .find(|l| contiene(l, br#""type":"cost-state""#))?;
+    let mut v: Value = serde_json::from_slice(linea).ok()?;
+    let total = v.get("totalCostUSD")?.as_f64()?;
+    let modelos = serde_json::from_value(v["modelUsage"].take()).unwrap_or_default();
+    Some((total, modelos))
+}
+
+/// Mensajes que abrieron un turno: los del usuario y los avisos de subagentes en
+/// segundo plano, igual que se cuentan en vivo. Recorre todo el archivo sin parsearlo.
+fn contar_turnos(mut lector: impl BufRead) -> io::Result<u32> {
+    let mut n = 0;
+    let mut linea = Vec::new();
+    while lector.read_until(b'\n', &mut linea)? > 0 {
+        let propia = contiene(&linea, br#""type":"user""#)
+            && ![
+                &br#""type":"tool_result""#[..],
+                br#""isMeta":true"#,
+                br#""isSidechain":true"#,
+                b"[Request interrupted by user",
+                b"<local-command-",
+            ]
+            .iter()
+            .any(|t| contiene(&linea, t));
+        n += u32::from(propia);
+        linea.clear();
+    }
+    Ok(n)
+}
+
+fn contiene(linea: &[u8], aguja: &[u8]) -> bool {
+    memchr::memmem::find(linea, aguja).is_some()
+}
+
+/// Últimos `max` bytes, desde el principio de una línea.
+fn leer_final(ruta: &Path, max: u64) -> io::Result<Vec<u8>> {
+    let mut f = File::open(ruta)?;
+    let desde = f.metadata()?.len().saturating_sub(max);
+    f.seek(SeekFrom::Start(desde))?;
+    let mut datos = Vec::new();
+    f.read_to_end(&mut datos)?;
+    if desde > 0 {
+        let corte = memchr::memchr(b'\n', &datos).map_or(datos.len(), |p| p + 1);
+        datos.drain(..corte);
+    }
+    Ok(datos)
 }
 
 /// `2026-12-27T17:20:50.935Z` → milisegundos desde 1970 (solo UTC con `Z`).

@@ -15,6 +15,7 @@ async-channel.workspace = true
 futures-lite.workspace = true
 thiserror.workspace = true
 memchr = "2"
+base64 = "0.22"
 
 [dev-dependencies]
 smol.workspace = true

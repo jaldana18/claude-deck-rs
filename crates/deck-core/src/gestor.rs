@@ -218,6 +218,10 @@ impl Gestor {
             match &e {
                 Evento::Cambios { pestana, cambios } if cambios.contains(&Cambio::Sesion) => {
                     self.anotar_sesion(pestana);
+                    self.anotar_modo(pestana);
+                }
+                Evento::Cambios { pestana, cambios } if cambios.contains(&Cambio::Modo) => {
+                    self.anotar_modo(pestana);
                 }
                 Evento::Terminada { pestana, .. } => {
                     self.interno.sesiones.lock().unwrap().remove(pestana);
@@ -225,6 +229,36 @@ impl Gestor {
                 _ => {}
             }
             let _ = self.interno.eventos_ui.send(e).await;
+        }
+    }
+
+    /// Guarda el modo vigente para retomar la pestaña con él. `bypass` no: una
+    /// sesión sin permisos no debe revivir sola en el próximo arranque.
+    fn anotar_modo(&self, pestana: &str) {
+        let modo = self
+            .sesion(pestana)
+            .and_then(|s| s.actividad().salud.modo_permisos)
+            .filter(|m| *m != ModoPermisos::BypassPermissions);
+        let Some(modo) = modo.map(ModoPermisos::como_str) else {
+            return;
+        };
+        let igual =
+            self.estado().pestanas.iter().any(|p| {
+                p.id == pestana && p.modo_permisos.as_deref().unwrap_or("default") == modo
+            });
+        if igual {
+            return;
+        }
+        let r = self.modificar(|e| {
+            if let Some(p) = e.pestana_mut(pestana) {
+                p.modo_permisos = Some(modo.to_owned());
+            }
+        });
+        if let Err(e) = r {
+            let _ = self.interno.eventos_ui.try_send(Evento::Error {
+                pestana: pestana.to_owned(),
+                mensaje: e.to_string(),
+            });
         }
     }
 

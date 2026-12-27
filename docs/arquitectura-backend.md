@@ -83,6 +83,34 @@ Aislado y sin dependencias de la app; reimplementa lo que el Agent SDK hace en
 | MCP | Herramienta normal `mcp__<servidor>__<herramienta>`; el permiso trae `mcp_server` y `display_name`; el error llega como `tool_result` con `is_error`. Antes de usarla, el modelo la carga con `ToolSearch`. |
 | Subagente | `tool_use` `Agent` con id X; los mensajes del subagente traen `parent_tool_use_id = X`; `task_started` / `task_progress` / `task_updated` / `task_notification` aportan tipo, tokens, duración y estado. |
 
+**Comprobado después** (mismas herramientas, capturas del mismo nombre):
+
+| Qué | Resultado |
+|---|---|
+| `stop_task` con `task_id` | Funciona. Responde éxito aunque la tarea no exista: la confirmación es `task_updated`/`killed`. |
+| Mensaje a un subagente | No soportado: `send_message`, `send_task_message`, `message_task` y `task_message` devuelven «Unsupported control request subtype». `send_task_message` existe en el binario, marcado como interno. |
+| Mensaje de usuario con `parent_tool_use_id` | Lo recibe el agente principal, no el subagente. |
+| `AskUserQuestion` | `allow` con `updatedInput.answers = {pregunta: respuesta}`; opción múltiple separada por «, »; admite texto libre. |
+| Imagen y documento en el mensaje | Funciona; una imagen de 20 MB la reduce el propio CLI. `@"ruta"` en el texto incluye el archivo. |
+| `apply_flag_settings {autoCompactEnabled}` | Cambia en vivo el autocompactado propio del CLI. `autoCompactWindow` no cambió el umbral de Haiku. |
+| `initialize {perTaskStopAffordance}` | `interrupt` deja vivos los subagentes en segundo plano. |
+| Turno interrumpido | `terminal_reason` empieza por `aborted_`; el `subtype` es el mismo que el de un error. |
+| Resultado de herramienta de un subagente | Para `Edit` y `Write` llega sin `tool_use_result`, ni por stdout ni en su transcript. |
+
+**Modelo distinto del pedido.** Con `--model haiku` pueden responder otros modelos por
+dos causas ajenas al backend:
+
+- El CLI cambia Haiku por Sonnet en modo plan (captura `modo.jsonl`, sin configuración
+  del usuario).
+- Los plugins del usuario, declarados en `CLAUDE_CODE_PLUGIN_DIRS` de su `settings.json`:
+  `portero` elige el modelo de cada prompt según su complejidad y `subagentes-por-rol`
+  manda a Opus los subagentes cuya descripción habla de revisar. En la sesión donde se
+  vio, `portero` consta en `subagents/model-calls` y el subagente en Opus se llamaba
+  «Revisar proyecto».
+
+Sin plugins y fuera del modo plan, el principal y los subagentes sin `model` usaron
+Haiku.
+
 ### `deck-core`
 
 El corazón de la app y lo que consume la UI.
@@ -153,9 +181,8 @@ como cliente MCP mínimo por stdio en un crate propio cuando se aborde el widget
    el CLI sale con código 1: no es un fallo.
 3. **`deck-store`** ✅ — persistencia atómica (un archivo dañado se aparta y no impide
    arrancar), resurrección con `--resume` y repintado desde el transcript. Probado de
-   punta a punta con `cargo run -p deck-core --example resurreccion`. Pendiente: el
-   repintado omite las líneas de subagentes del transcript (`isSidechain`), así que
-   al retomar el árbol solo muestra el agente principal.
+   punta a punta con `cargo run -p deck-core --example resurreccion`. El
+   repintado incluye los subagentes, que el CLI guarda en archivos aparte.
 4. **`deck-config`, `deck-git`, `deck-hooks`.**
 5. **PTY, búsqueda global, notificaciones, sprint.**
 
