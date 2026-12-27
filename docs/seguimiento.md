@@ -38,8 +38,8 @@ conversación) con su estado. Reglas:
 | Sprint de Azure DevOps vía MCP `azure-devops` (`deck-sprint`) | Terminado | Backend 7ca9fb5; panel frontend 1c03da7. Sin probar con Azure real: responde 401, el usuario debe renovar la credencial. |
 | Terminal PowerShell integrada (ConPTY) | Terminado | Backend `deck-pty`/`deck-hooks`; frontend b937b1b (consola por proyecto y pestaña con la TUI de Claude). Sin probar: copiar/pegar, historial restaurado y avisos de atención por hooks. |
 | Búsqueda global de chats | Terminado | Frontend 4913e96 (paleta y panel de sesiones). |
-| Importar de Claude Deck v1 (pestañas, snippets, preferencias) y sesiones dormidas hasta abrirlas | En curso | Quién: subagente frontend. Las conversaciones ya se ven: son los transcripts de `~/.claude/projects` (comprobadas las 9 pestañas de v1). |
-| Versión 1.0.0: instalador propio (`ClaudeDeck-Setup-1.0.0.exe`, acepta `/S`) publicado en `jaldana18/claude-deck` para que v1 se actualice sola a la RS; actualizador de la RS con la misma fuente | En curso | Quién: subagente frontend (instalador y actualizador), luego yo (merge, push, prerelease y, tras la prueba del usuario, latest). |
+| Importar de Claude Deck v1 (pestañas, snippets, preferencias) y sesiones dormidas hasta abrirlas | Terminado | Frontend 1d275f6. Instalado en este PC: 9 pestañas y preferencias de 6 proyectos importadas. |
+| Versión 1.0.0: instalador propio (`ClaudeDeck-Setup-1.0.0.exe`, acepta `/S`) publicado en `jaldana18/claude-deck` para que v1 se actualice sola a la RS; actualizador de la RS con la misma fuente | Terminado | Instalador b89f502, actualizador 2a16bb1. Instalado en este PC. Falta publicar la Release (prerelease) tras la prueba del usuario. |
 | Acceso remoto desde el móvil | Encolado | Motivo: fuera de la primera versión por decisión del usuario. Desbloquea: decisión del usuario. La API Comando/Evento ya es serializable para añadirlo. |
 | Agente ODD para Claude Code | Terminado | Skill `odd` (`.claude/skills/odd/`) + subagente `odd-verificador`; `claude` los reconoce. Instalados a nivel de este proyecto; para usarlos en todos, copiarlos a `~/.claude/`. |
 
