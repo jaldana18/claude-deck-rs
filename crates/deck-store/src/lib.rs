@@ -68,6 +68,9 @@ pub struct PrefsProyecto {
     pub modelo_respaldo: Option<String>,
     /// Fracción de contexto que dispara `/compact`; `None` = desactivado.
     pub autocompactar: Option<f64>,
+    /// Proyecto y equipo de Azure DevOps del panel del sprint.
+    pub azure_proyecto: Option<String>,
+    pub azure_equipo: Option<String>,
 }
 
 impl Default for PrefsProyecto {
@@ -77,6 +80,8 @@ impl Default for PrefsProyecto {
             modelo: None,
             modelo_respaldo: None,
             autocompactar: None,
+            azure_proyecto: None,
+            azure_equipo: None,
         }
     }
 }

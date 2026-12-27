@@ -18,7 +18,7 @@ interfaz GPUI se diseña aparte y consume el backend solo a través de la API de
    `futures-lite`) es el mismo que usa GPUI, así que el backend corre en el executor
    de GPUI o en uno propio de `smol` en los tests, sin un segundo runtime.
 4. **Convivencia con la app Electron.** Directorio de datos propio
-   (`%APPDATA%\ClaudeDeckRS`), puerto de hooks **43118** (la app actual usa 43117) y
+   (`%APPDATA%\ClaudeDeckRS`), puerto de hooks **43118** o uno libre (la app actual usa 43117) y
    marcador de hooks distinto. La desactivación reversible de config usa el mismo
    esquema que la app actual (`*.deck-disabled`, `.claude/deck-disabled.json`) para
    que las dos vean el mismo estado.
@@ -32,8 +32,9 @@ crates/
   deck-store/        Persistencia del estado y resurrección de pestañas.
   deck-config/       Escáner y activar/desactivar de agentes, skills, hooks y MCP.
   deck-git/          Grafo de ramas y commits (vía `git` CLI, sin libgit2).
-  deck-hooks/        Servidor HTTP de hooks para pestañas terminal (puerto 43118).
-  deck-pty/          (más adelante) ConPTY + emulación para la terminal integrada.
+  deck-pty/          ConPTY + emulación para la terminal integrada.
+  deck-hooks/        Servidor HTTP de hooks para pestañas terminal.
+  deck-sprint/       Sprint de Azure DevOps vía el MCP del usuario.
   deck-app/          (fase UI) binario GPUI.
 ```
 
@@ -187,3 +188,24 @@ como cliente MCP mínimo por stdio en un crate propio cuando se aborde el widget
 5. **PTY, búsqueda global, notificaciones, sprint.**
 
 La UI GPUI entra cuando esté su diseño, sobre la API de `deck-core`.
+
+## Terminal, hooks y sprint
+
+**`deck-pty`.** `Terminal` une ConPTY y emulador (`alacritty_terminal`). La UI
+pinta `pantalla()` cuando llega `EventoTerminal::Cambio`, que no se repite hasta
+que la lee. `volcado()` se guarda con `Store::guardar_historial` y vuelve en
+`OpcionesTerminal::previo`. Soltar la `Terminal` mata sus procesos.
+
+**`deck-hooks`.** `ServidorHooks::iniciar(PUERTO, tx)` prefiere el 43118, que es
+también el puerto por defecto del acceso remoto de la app Electron; si está
+ocupado toma uno libre. Por eso el puerto no va escrito en los hooks: cada
+terminal lo recibe con `OpcionesTerminal::con_hooks(servidor.puerto())`, y un
+`claude` lanzado fuera de la app no avisa a nadie. `instalar(cwd)` escribe en
+`.claude/settings.local.json` y solo toca las entradas con la marca
+`#claude-deck-rs`. El servidor exige una cabecera propia y `Host` local para que
+una web no pueda falsear estados.
+
+**`deck-sprint`.** Una `Azure` por app comparte un proceso MCP propio (nunca el
+de Claude Code), en un job de Windows para que no queden huérfanos. Solo lee. Un
+servidor que venga del `.mcp.json` del proyecto no se lanza si el usuario no lo
+aprobó en Claude Code: sería ejecutar código del repositorio.

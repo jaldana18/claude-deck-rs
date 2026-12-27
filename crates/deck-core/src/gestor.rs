@@ -418,6 +418,7 @@ mod tests {
             modelo: Some("opus".into()),
             modelo_respaldo: Some("sonnet".into()),
             autocompactar: None,
+            ..PrefsProyecto::default()
         };
         let o = opciones_para(&p, &prefs);
         assert_eq!(o.reanudar.as_deref(), Some("s1"));

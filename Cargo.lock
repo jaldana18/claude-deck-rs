@@ -299,6 +299,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "deck-sprint"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "async-lock",
+ "async-process",
+ "blocking",
+ "futures-lite",
+ "serde",
+ "serde_json",
+ "smol",
+ "thiserror",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "deck-store"
 version = "0.1.0"
 dependencies = [

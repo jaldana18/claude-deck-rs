@@ -1,0 +1,28 @@
+[package]
+name = "deck-sprint"
+description = "Sprint de Azure DevOps a través del servidor MCP que el usuario ya tiene en Claude Code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+async-io.workspace = true
+async-lock.workspace = true
+async-process.workspace = true
+blocking.workspace = true
+futures-lite.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+smol.workspace = true
