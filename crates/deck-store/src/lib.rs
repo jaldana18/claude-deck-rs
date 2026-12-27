@@ -31,6 +31,9 @@ pub struct PestanaGuardada {
     /// Sesión de Claude Code a retomar con `--resume`.
     pub claude_session_id: Option<String>,
     pub modelo: Option<String>,
+    /// Modelo al que pasa el CLI si el principal está saturado (`--fallback-model`).
+    /// Solo se aplica al lanzar: cambiarlo exige reabrir la sesión.
+    pub modelo_respaldo: Option<String>,
     /// `default`, `acceptEdits`, `plan`…; texto para no atar el formato a una
     /// versión del protocolo.
     pub modo_permisos: Option<String>,
@@ -46,6 +49,7 @@ impl Default for PestanaGuardada {
             modo: ModoPestana::Agentes,
             claude_session_id: None,
             modelo: None,
+            modelo_respaldo: None,
             modo_permisos: None,
             creada_ms: 0,
         }
@@ -58,6 +62,7 @@ pub struct PrefsProyecto {
     /// Cargar también `~/.claude` (agentes, skills, hooks, MCP del usuario).
     pub usa_config_global: bool,
     pub modelo: Option<String>,
+    pub modelo_respaldo: Option<String>,
     /// Fracción de contexto que dispara `/compact`; `None` = desactivado.
     pub autocompactar: Option<f64>,
 }
@@ -67,6 +72,7 @@ impl Default for PrefsProyecto {
         PrefsProyecto {
             usa_config_global: true,
             modelo: None,
+            modelo_respaldo: None,
             autocompactar: None,
         }
     }
