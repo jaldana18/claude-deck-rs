@@ -167,6 +167,10 @@ impl ProcesoClaude {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            // Si la app se lanzó desde una terminal de Claude Deck, sus sesiones
+            // no deben hacerse pasar por esa pestaña ante los hooks.
+            .env_remove("CLAUDE_DECK_RS_PESTANA")
+            .env_remove("CLAUDE_DECK_RS_PUERTO")
             .kill_on_drop(true);
         #[cfg(windows)]
         {

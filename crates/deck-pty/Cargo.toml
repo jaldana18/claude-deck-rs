@@ -1,0 +1,11 @@
+[package]
+name = "deck-pty"
+description = "Terminales sobre ConPTY para las pestañas de terminal de Claude Deck"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+alacritty_terminal = "0.26"
+async-channel.workspace = true

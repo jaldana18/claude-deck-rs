@@ -1,0 +1,21 @@
+[package]
+name = "deck-hooks"
+description = "Servidor de hooks de Claude Code para las pestañas de terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+deck-config = { path = "../deck-config" }
+serde.workspace = true
+serde_json.workspace = true
+async-channel.workspace = true
+async-net.workspace = true
+async-io.workspace = true
+futures-lite.workspace = true
+
+[dev-dependencies]
+deck-pty = { path = "../deck-pty" }
+smol.workspace = true
+claude-protocol = { path = "../claude-protocol" }

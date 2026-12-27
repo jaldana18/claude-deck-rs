@@ -8,7 +8,8 @@
 
 mod escaner;
 mod interruptor;
-mod json;
+/// Edición segura de los JSON que comparten Claude Code y las apps.
+pub mod json;
 
 pub use escaner::*;
 pub use interruptor::*;

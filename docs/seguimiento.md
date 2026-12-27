@@ -34,9 +34,9 @@ conversación) con su estado. Reglas:
 | Panel de configuración por proyecto: escáner y activar/desactivar reversible (`deck-config`) | Terminado | Port de `configScanner.ts` + `configToggle.ts`, mismo formato en disco que la app Electron; 7 tests. |
 | Panel global de sesiones: `listar_sesiones()`, sesión ya abierta y renombrar | Terminado | Lee cabecera, cola y muestras; 47 sesiones reales (2 GB) en 0,33 s en debug. `Gestor::listar_sesiones`, `pestana_de_sesion`, `renombrar`, `titulo_automatico`; `titulo_manual` evita que un título automático pise el del usuario. |
 | Grafo de Git (`deck-git`) | Terminado | Port de `gitPanel.ts` (rama, cambios, log con carriles); 6 tests. |
-| Servidor de hooks para pestañas terminal (`deck-hooks`, puerto 43118) | En curso | Quién: subagente backend (pedido del usuario: terminar lo faltante). |
-| Sprint de Azure DevOps vía MCP `azure-devops` | En curso | Quién: backend (cliente MCP) y luego frontend (panel). |
-| Terminal PowerShell integrada (ConPTY) | En curso | Quién: backend (`deck-pty`) y luego frontend (pestaña). |
+| Servidor de hooks para pestañas terminal (`deck-hooks`) | Terminado | Prefiere el puerto 43118; si está ocupado (es el del acceso remoto de la app Electron) toma uno libre y cada terminal lo lleva en su entorno. Probado con `claude -p` real en una terminal de `deck-pty`; `Notification` solo con el comando real, no con el CLI. |
+| Sprint de Azure DevOps vía MCP `azure-devops` (`deck-sprint`) | En curso | Backend implementado y probado solo con un servidor MCP falso. Falta: probarlo con el servidor real (requiere las credenciales del usuario) y el panel. Quién: frontend. |
+| Terminal PowerShell integrada (ConPTY) | En curso | Backend terminado: `deck-pty` (5 tests con ConPTY real) e historial en `deck-store`. Falta la pestaña. Quién: frontend. |
 | Búsqueda global de chats | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
 | Acceso remoto desde el móvil | Encolado | Motivo: fuera de la primera versión por decisión del usuario. Desbloquea: decisión del usuario. La API Comando/Evento ya es serializable para añadirlo. |
 | Agente ODD para Claude Code | Terminado | Skill `odd` (`.claude/skills/odd/`) + subagente `odd-verificador`; `claude` los reconoce. Instalados a nivel de este proyecto; para usarlos en todos, copiarlos a `~/.claude/`. |

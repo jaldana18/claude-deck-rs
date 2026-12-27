@@ -9,6 +9,11 @@ license.workspace = true
 [dependencies]
 deck-core = { path = "../deck-core" }
 deck-store = { path = "../deck-store" }
+deck-config = { path = "../deck-config" }
+deck-git = { path = "../deck-git" }
+deck-hooks = { path = "../deck-hooks" }
+deck-pty = { path = "../deck-pty" }
+deck-sprint = { path = "../deck-sprint" }
 claude-protocol = { path = "../claude-protocol" }
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
