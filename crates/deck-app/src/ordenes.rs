@@ -36,6 +36,7 @@ pub enum Orden {
     Autocompactado,
     ModoBandeja,
     ImportarV1,
+    Actualizar,
     Terminal,
     NuevaTerminal,
     Ramas,
@@ -124,6 +125,7 @@ pub const TABLA: &[Entrada] = &[
         "Importar de Claude Deck v1",
         &[],
     ),
+    e(Orden::Actualizar, GENERAL, "Buscar actualizaciones", &[]),
     e(
         Orden::Cerrar,
         GENERAL,
@@ -417,6 +419,7 @@ impl Deck {
             Orden::CambiarModo => self.cambiar_de_modo(window, cx),
             Orden::ModoBandeja => self.alternar_bandeja(cx),
             Orden::ImportarV1 => self.importar_v1(cx),
+            Orden::Actualizar => self.buscar_actualizacion(true, cx),
             Orden::Autocompactado => self.alternar_capa(Capa::Autocompactado, window, cx),
             Orden::NuevaPestana => self.pedir_carpeta(window, cx),
             Orden::CerrarPestana => self.cerrar_pestana(self.activa, window, cx),

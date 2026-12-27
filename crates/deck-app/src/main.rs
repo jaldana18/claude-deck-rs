@@ -8,6 +8,7 @@
 //! cambia el directorio donde se guarda el estado, para probar sin tocar el
 //! del usuario.
 
+mod actualizar;
 mod app;
 mod avisos;
 mod bandeja;

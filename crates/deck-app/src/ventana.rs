@@ -67,6 +67,7 @@ impl Render for Deck {
                     )
             })
             .child(titulo)
+            .children(self.franja_actualizacion(&t, cx))
             .children(self.aviso.clone().map(|a| {
                 franja_aviso(&t, a).child(
                     boton_icono("cerrar-aviso", "ui/cerrar.svg", 10., "Cerrar aviso", &t).on_click(

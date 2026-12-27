@@ -18,6 +18,7 @@ use deck_store::{ModoPestana, PestanaGuardada, Store, Workspace};
 use gpui::{prelude::*, *};
 use serde_json::{Value, json};
 
+use crate::actualizar::Actualizacion;
 use crate::avisos::Aviso;
 use crate::bandeja::{self, DeBandeja};
 use crate::campo::{Campo, EventoCampo};
@@ -536,6 +537,9 @@ pub struct Deck {
     /// Pestaña cuyo proceso acaba de cerrarse para volver a lanzarlo.
     relanzar: Option<String>,
     pub por_confirmar: Option<PorConfirmar>,
+    pub actualizacion: Actualizacion,
+    /// La que el usuario dejó para otro momento.
+    pub version_descartada: Option<String>,
     /// Sesiones que esta app cerró y cuándo: su transcript es reciente por eso.
     pub soltadas: HashMap<String, u64>,
 }
@@ -663,6 +667,8 @@ impl Deck {
                 .unwrap_or(false),
             relanzar: None,
             por_confirmar: None,
+            actualizacion: Actualizacion::default(),
+            version_descartada: None,
             soltadas: importar::soltadas(ajustes),
             gestor,
         };
@@ -694,6 +700,7 @@ impl Deck {
         d.escuchar_hooks(cx);
         d.podar_historiales();
         d.latir(cx);
+        d.vigilar_versiones(cx);
         bandeja::vestir(d.hwnd);
         bandeja::activar(ajustes.get("bandeja").and_then(Value::as_bool) == Some(true));
         d.resumir_en_bandeja();
