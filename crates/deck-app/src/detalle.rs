@@ -157,7 +157,7 @@ impl Deck {
         };
         let encargo = a.linea.iter().rev().find_map(|x| match x {
             Entrada::Encargo { agente, texto, .. } if *agente == g.id => Some(texto.as_str()),
-            Entrada::Usuario { texto, .. } if principal && !pr::es_corte(texto) => {
+            Entrada::Usuario { texto, .. } if principal && pr::es_mensaje(texto) => {
                 Some(texto.as_str())
             }
             _ => None,
@@ -167,7 +167,11 @@ impl Deck {
         } else {
             None
         });
-        let contexto = a.salud.fraccion_contexto().filter(|_| principal);
+        let contexto = if principal {
+            a.salud.fraccion_contexto()
+        } else {
+            pr::contexto_agente(g)
+        };
 
         div()
             .flex_none()
@@ -202,6 +206,7 @@ impl Deck {
                             .child(nombre),
                     )
                     .child(div().flex_1())
+                    .children(self.boton_detener(a, g, t, cx))
                     .child(saltar("anterior", "Anterior", anterior, cx))
                     .child(saltar("siguiente", "Siguiente", siguiente, cx)),
             )
@@ -240,6 +245,13 @@ impl Deck {
                     .when(!principal, |d| {
                         d.child(mono(format!("{} tokens", pr::tokens(g.tokens))))
                             .child(mono(pr::reloj(g.duracion_ms(ahora))))
+                            .children(g.costo_estimado_usd.map(|c| {
+                                mono(format!("≈ {}", pr::costo(c)))
+                                    .id("costo-agente")
+                                    .tooltip(pista_de(
+                                        "Estimado: Claude Code solo da el costo por modelo y se reparte por tokens",
+                                    ))
+                            }))
                     })
                     .when(principal, |d| d.child(mono(pr::costo_sesion(a))))
                     .child(mono(pr::plural(

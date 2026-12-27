@@ -204,7 +204,7 @@ impl Deck {
     }
 
     fn pestana(&self, i: usize, p: &Pestana, t: &Tema, cx: &mut Context<Self>) -> Stateful<Div> {
-        let activa = i == self.activa;
+        let activa = i == self.activa && !self.centro;
         let (estado, nombre) = p.estado();
         let permisos = p
             .sesion

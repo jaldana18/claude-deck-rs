@@ -11,6 +11,7 @@
 mod app;
 mod campo;
 mod capas;
+mod centro;
 mod chat;
 mod componentes;
 mod conversacion;
@@ -25,6 +26,7 @@ mod presentacion;
 mod recursos;
 mod resaltado;
 mod salud;
+mod sucesos;
 mod tema;
 mod ventana;
 

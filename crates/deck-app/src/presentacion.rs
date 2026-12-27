@@ -694,12 +694,14 @@ pub fn estado_agente(a: &Actividad, ag: &Agente, detenida: bool) -> (Estado, &'s
 }
 
 /// Estado de la pestaña. Un subagente que falló no la deja en rojo para
-/// siempre: cuenta mientras el turno sigue.
+/// siempre: cuenta mientras el turno sigue. Uno en segundo plano que aún
+/// trabaja la mantiene ejecutando aunque el turno haya terminado.
 pub fn estado_pestana(a: &Actividad, detenida: bool) -> (Estado, &'static str) {
     a.agentes
         .iter()
-        .filter(|g| g.id == PRINCIPAL || a.ocupado)
-        .map(|g| estado_agente(a, g, detenida))
+        .map(|g| (g, estado_agente(a, g, detenida)))
+        .filter(|(g, (e, _))| g.id == PRINCIPAL || a.ocupado || *e == Estado::Ejecutando)
+        .map(|(_, e)| e)
         .min_by_key(|(e, _)| e.urgencia())
         .unwrap_or((Estado::EnCola, "En reposo"))
 }
@@ -787,6 +789,7 @@ pub fn filas(a: &Actividad, vistas: &HashMap<String, Vista>) -> Vec<Fila> {
     for (i, e) in a.linea.iter().enumerate() {
         match e {
             Entrada::Usuario { texto, .. } if es_corte(texto) => r.push(Fila::Corte),
+            Entrada::Usuario { texto, .. } if es_inyectado(texto) => {}
             Entrada::Usuario { .. } => r.push(Fila::Usuario(i)),
             Entrada::Texto { agente, texto, .. }
                 if agente == PRINCIPAL && !texto.trim().is_empty() && !es_relleno(texto) =>
@@ -838,6 +841,14 @@ pub fn es_corte(texto: &str) -> bool {
         .starts_with("[Request interrupted by user")
 }
 
+/// Avisos que el CLI guarda en el transcript con el rol del usuario.
+fn es_inyectado(texto: &str) -> bool {
+    let t = texto.trim_start();
+    ["<task-notification", "<system-reminder", "<local-command"]
+        .iter()
+        .any(|x| t.starts_with(x))
+}
+
 /// Lo escribió el usuario: ni aviso del CLI ni salida de un comando.
 pub fn es_mensaje(texto: &str) -> bool {
     !es_corte(texto) && !texto.trim_start().starts_with('<')
@@ -860,6 +871,40 @@ pub fn respuesta_desde(a: &Actividad, hasta: usize) -> String {
         .collect();
     partes.reverse();
     partes.join("\n\n")
+}
+
+pub fn contexto_agente(g: &Agente) -> Option<f64> {
+    let v = g.ventana_contexto.filter(|v| *v > 0)?;
+    (g.contexto_usado > 0).then_some(g.contexto_usado as f64 / v as f64)
+}
+
+/// Cuándo se envió el último mensaje.
+pub fn inicio_turno(a: &Actividad) -> Option<u64> {
+    a.linea.iter().rev().find_map(|e| match e {
+        Entrada::Usuario { ms, .. } => Some(*ms),
+        _ => None,
+    })
+}
+
+/// Lo que se pide aprobar, en una línea: el comando, la ruta o la pregunta.
+pub fn objeto_permiso(p: &Permiso) -> String {
+    let tipo = if p.mcp.is_some() {
+        Tipo::Mcp
+    } else {
+        Tipo::de_nombre(&p.herramienta)
+    };
+    let (destino, llamada) = destino_y_llamada(
+        tipo,
+        &p.herramienta,
+        p.mcp.as_ref(),
+        &p.entrada,
+        Path::new(""),
+    );
+    match tipo {
+        Tipo::Mcp => format!("{destino} / {llamada}"),
+        Tipo::Archivo => format!("{} {llamada}", p.herramienta),
+        _ => llamada,
+    }
 }
 
 pub fn titulo_sesion(a: &Actividad) -> Option<String> {

@@ -140,11 +140,13 @@ impl Deck {
         };
         let agentes: Vec<_> = a.agentes.iter().filter(|g| g.id != PRINCIPAL).collect();
         let de_agentes: u64 = agentes.iter().map(|g| g.tokens).sum();
-        let mut mayores = agentes.clone();
-        mayores.sort_by_key(|g| std::cmp::Reverse(g.tokens));
-        mayores.retain(|g| g.tokens > 0);
-        mayores.truncate(4);
-        let maximo = mayores.first().map_or(1, |g| g.tokens).max(1);
+        // Al que menos contexto le queda, primero.
+        let mut llenos: Vec<_> = agentes
+            .iter()
+            .filter_map(|g| Some((*g, pr::contexto_agente(g)?)))
+            .collect();
+        llenos.sort_by(|a, b| b.1.total_cmp(&a.1));
+        llenos.truncate(4);
         let ocupado = a.ocupado || p.parada;
 
         div()
@@ -276,15 +278,15 @@ impl Deck {
                         s.version_cli.clone().unwrap_or_else(|| "—".into()),
                     )),
             )
-            .when(!mayores.is_empty(), |d| {
+            .when(!llenos.is_empty(), |d| {
                 d.child(
                     div()
                         .border_t_1()
                         .border_color(t.borde)
                         .pt(px(9.))
-                        .child("Subagentes que más tokens usan"),
+                        .child("Contexto de los subagentes"),
                 )
-                .children(mayores.iter().map(|g| {
+                .children(llenos.iter().map(|(g, f)| {
                     div()
                         .flex()
                         .items_center()
@@ -302,11 +304,11 @@ impl Deck {
                                 div()
                                     .h_full()
                                     .rounded(px(3.))
-                                    .w(relative(g.tokens as f32 / maximo as f32))
-                                    .bg(t.reposo),
+                                    .w(relative(f.clamp(0., 1.) as f32))
+                                    .bg(if *f >= AVISO { t.espera } else { t.reposo }),
                             ),
                         )
-                        .child(mono(pr::tokens(g.tokens)).w(px(44.)).text_right())
+                        .child(mono(porcentaje(*f)).w(px(44.)).text_right())
                 }))
             })
     }

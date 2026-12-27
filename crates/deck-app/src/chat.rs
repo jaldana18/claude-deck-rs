@@ -5,7 +5,7 @@ use deck_core::{Actividad, Adjunto, Decision, Permiso, RespuestaPregunta};
 use gpui::{prelude::*, *};
 use serde_json::Value;
 
-use crate::app::{Deck, Menu, Pestana};
+use crate::app::{Deck, Menu, Pestana, Vista};
 use crate::campo::Campo;
 use crate::componentes::*;
 use crate::presentacion::{self as pr, Tipo};
@@ -97,6 +97,23 @@ impl Deck {
                         )
                         .on_click(cx.listener(|d, _, w, cx| d.abrir_busqueda(w, cx))),
                     )
+                    .when(!solo, |d| {
+                        d.child(
+                            boton_icono(
+                                "chat-amplio",
+                                "ui/ampliar.svg",
+                                14.,
+                                if p.vista == Vista::Amplio {
+                                    "Volver a la vista de agentes (Alt 4)"
+                                } else {
+                                    "Chat amplio, con los agentes en una lista (Alt 4)"
+                                },
+                                t,
+                            )
+                            .when(p.vista == Vista::Amplio, |d| d.bg(t.acento_suave))
+                            .on_click(cx.listener(|d, _, _, cx| d.alternar_amplio(cx))),
+                        )
+                    })
                     .child(if solo {
                         boton_secundario("solo-chat", "Ver agentes", 28., t)
                             .text_size(px(12.))
@@ -107,7 +124,7 @@ impl Deck {
                     } else {
                         boton_icono(
                             "solo-chat",
-                            "ui/ampliar.svg",
+                            "ui/solo.svg",
                             14.,
                             "Solo chat: oculta agentes y paneles (Ctrl Mayús M)",
                             t,
@@ -999,6 +1016,24 @@ pub fn ficha_adjunto(nombre: String, t: &Tema) -> Div {
         .text_size(px(12.))
         .child(icono("ui/clip.svg", 12., t.texto_2))
         .child(div().min_w_0().truncate().child(nombre))
+}
+
+pub fn boton_permiso(
+    s: &Permiso,
+    decision: Decision,
+    t: &Tema,
+    cx: &Context<Deck>,
+) -> Stateful<Div> {
+    let id = |n: &str| SharedString::from(format!("{n}-{}", s.request_id));
+    match decision {
+        Decision::Permitir if s.preseleccionar_denegar => {
+            boton_secundario(id("permitir"), "Permitir", 32., t)
+        }
+        Decision::Permitir => boton_primario(id("permitir"), "Permitir", 32., t),
+        Decision::PermitirSiempre => boton_secundario(id("siempre"), "Permitir siempre", 32., t),
+        _ => boton_secundario(id("denegar"), "Denegar", 32., t).text_color(t.error),
+    }
+    .on_click(al_responder(s, decision, cx))
 }
 
 fn al_responder(

@@ -333,10 +333,7 @@ fn fila_final(p: &Pestana, a: &Actividad, abre: bool, t: &Tema, cx: &App) -> Any
         let (e, nombre) = pr::estado_agente(a, g, false);
         (e, nombre, pr::frase_agente(a, g, &p.cwd, false))
     };
-    let desde = a.linea.iter().rev().find_map(|x| match x {
-        Entrada::Usuario { ms, .. } => Some(*ms),
-        _ => None,
-    });
+    let desde = pr::inicio_turno(a);
     let contenido = div()
         .flex()
         .items_center()

@@ -51,6 +51,7 @@ fn buscar(ruta: &str) -> Option<&'static [u8]> {
         "ui/clip.svg" => ui!("clip.svg"),
         "ui/editar.svg" => ui!("editar.svg"),
         "ui/sesiones.svg" => ui!("sesiones.svg"),
+        "ui/solo.svg" => ui!("solo.svg"),
         "ui/copiar.svg" => ui!("copiar.svg"),
         "ui/logo.svg" => ui!("logo.svg"),
         _ => return None,

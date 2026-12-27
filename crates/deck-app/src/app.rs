@@ -1,6 +1,6 @@
 //! Estado de la ventana: pestañas, vistas y comandos hacia el gestor.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -20,6 +20,7 @@ use crate::campo::{Campo, EventoCampo};
 use crate::capas::FilaCapa;
 use crate::markdown;
 use crate::presentacion::{self as pr, Fila, Linea, Tipo, Vista as Vistazo};
+use crate::sucesos::{self, Clase, Suceso, Vistos};
 use crate::tema::{Estado, Tema};
 
 pub const CHAT_MIN: f32 = 420.;
@@ -33,6 +34,8 @@ pub enum Vista {
     Flujo,
     Global,
     Detalle,
+    /// Chat ancho con los agentes en una columna.
+    Amplio,
 }
 
 impl Vista {
@@ -41,6 +44,7 @@ impl Vista {
             Vista::Flujo => "flujo",
             Vista::Global => "global",
             Vista::Detalle => "detalle",
+            Vista::Amplio => "amplio",
         }
     }
 
@@ -48,6 +52,7 @@ impl Vista {
         match s {
             Some("global") => Vista::Global,
             Some("detalle") => Vista::Detalle,
+            Some("amplio") => Vista::Amplio,
             _ => Vista::Flujo,
         }
     }
@@ -182,6 +187,7 @@ pub struct Pestana {
     pub adjuntos: Vec<Adjunto>,
     pub busqueda: Option<Busqueda>,
 
+    vistos: Vistos,
     pub filas: Vec<Fila>,
     pub lista: ListState,
     pub md: HashMap<usize, Rc<Vec<markdown::Bloque>>>,
@@ -253,6 +259,7 @@ impl Pestana {
             borrador: String::new(),
             adjuntos: Vec::new(),
             busqueda: None,
+            vistos: Vistos::default(),
             filas: Vec::new(),
             lista,
             md: HashMap::new(),
@@ -317,6 +324,7 @@ impl Pestana {
                 self.anotar(t);
             }
             self.md.clear();
+            self.vistos = Vistos::de(&a);
             self.modo = a.salud.modo_permisos.unwrap_or(self.modo);
             self.rehacer_filas(&a);
         }
@@ -382,6 +390,14 @@ impl Pestana {
         }
     }
 
+    fn novedades(&mut self, cambios: &[Cambio]) -> Vec<Suceso> {
+        let Some(s) = self.sesion.clone() else {
+            return Vec::new();
+        };
+        self.vistos
+            .novedades(&self.id, &self.titulo, &s.actividad(), cambios, ahora_ms())
+    }
+
     fn remedir_llamadas(&self) {
         for i in self.filas.len().saturating_sub(40)..self.filas.len() {
             if matches!(self.filas[i], Fila::Herramientas(_)) {
@@ -398,6 +414,9 @@ pub struct Deck {
     pub ancho_chat: f32,
     pub arrastrando: bool,
     pub salud: bool,
+    pub centro: bool,
+    pub centro_por_proyecto: bool,
+    pub registro: VecDeque<Suceso>,
     pub menu: Option<Menu>,
     pub ultimas: usize,
     pub aviso: Option<String>,
@@ -480,6 +499,9 @@ impl Deck {
                 .clamp(CHAT_MIN, CHAT_MAX),
             arrastrando: false,
             salud: false,
+            centro: false,
+            centro_por_proyecto: false,
+            registro: VecDeque::new(),
             menu: None,
             ultimas: match ajustes.get("ultimas").and_then(Value::as_u64) {
                 Some(n @ (3 | 5 | 8)) => n as usize,
@@ -593,7 +615,12 @@ impl Deck {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let r = this.update(cx, |d, cx| {
-                    if d.pestanas.get(d.activa).is_some_and(Pestana::ocupada) {
+                    let late = if d.centro {
+                        d.pestanas.iter().any(Pestana::ocupada)
+                    } else {
+                        d.pestanas.get(d.activa).is_some_and(Pestana::ocupada)
+                    };
+                    if late {
                         cx.notify();
                     }
                 });
@@ -625,6 +652,10 @@ impl Deck {
         match e {
             Evento::Cambios { cambios, .. } => {
                 p.aplicar(&cambios);
+                let nuevos = p.novedades(&cambios);
+                for s in nuevos {
+                    self.suceso(s);
+                }
                 if cambios
                     .iter()
                     .any(|c| matches!(c, Cambio::Entrada(_) | Cambio::Sesion))
@@ -647,14 +678,28 @@ impl Deck {
                 // haya fallado nada.
                 if codigo != Some(0) && !p.detenida {
                     let detalle = pr::acortar(pr::limpiar(&stderr).trim(), 400);
-                    p.error = Some(if detalle.is_empty() {
+                    let texto = if detalle.is_empty() {
                         "La sesión terminó de forma inesperada".into()
                     } else {
                         format!("La sesión terminó: {detalle}")
-                    });
+                    };
+                    p.error = Some(texto.clone());
+                    let s = Suceso {
+                        ms: ahora_ms(),
+                        pestana: id,
+                        clase: Clase::Fallo,
+                        titulo: format!("{} se detuvo", p.titulo),
+                        texto,
+                        permiso: None,
+                    };
+                    self.suceso(s);
                 }
             }
         }
+    }
+
+    fn suceso(&mut self, s: Suceso) {
+        sucesos::registrar(&mut self.registro, s);
     }
 
     fn conectar(&mut self, id: &str, r: Result<Sesion, ErrorGestor>, cx: &mut Context<Self>) {
@@ -682,8 +727,8 @@ impl Deck {
 
     pub fn enfocar(&self, window: &mut Window, cx: &mut Context<Self>) {
         let foco = match self.actual() {
-            Some(p) => p.campo.focus_handle(cx),
-            None => self.foco.clone(),
+            Some(p) if !self.centro => p.campo.focus_handle(cx),
+            _ => self.foco.clone(),
         };
         window.focus(&foco, cx);
     }
@@ -710,6 +755,7 @@ impl Deck {
             return;
         }
         self.activa = i;
+        self.centro = false;
         self.menu = None;
         self.cambiador = None;
         self.barra.scroll_to_item(i);
@@ -725,6 +771,12 @@ impl Deck {
         });
         self.enfocar(window, cx);
         cx.notify();
+    }
+
+    pub fn ir_a_pestana(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(i) = self.pestanas.iter().position(|p| p.id == id) {
+            self.elegir_pestana(i, window, cx)
+        }
     }
 
     pub fn pedir_carpeta(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -809,6 +861,7 @@ impl Deck {
         self.pestanas
             .push(Pestana::nueva(&g, Vista::Flujo, solo_chat, cx));
         self.activa = self.pestanas.len() - 1;
+        self.centro = false;
         self.barra.scroll_to_item(self.activa);
         let id = g.id.clone();
         self.recientes.insert(0, id.clone());
@@ -853,7 +906,7 @@ impl Deck {
         }
     }
 
-    fn retomar_pestana(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub fn retomar_pestana(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(p) = self.pestanas.iter_mut().find(|p| p.id == id) else {
             return;
         };
@@ -951,6 +1004,11 @@ impl Deck {
         cx.notify();
     }
 
+    pub fn detener_agente(&mut self, agente: String, cx: &mut Context<Self>) {
+        self.comando(Comando::DetenerAgente { agente });
+        cx.notify();
+    }
+
     pub fn compactar(&mut self) {
         self.comando(Comando::Enviar {
             texto: "/compact".into(),
@@ -958,14 +1016,26 @@ impl Deck {
     }
 
     pub fn responder(&mut self, request_id: String, decision: Decision, cx: &mut Context<Self>) {
-        if let Some(p) = self.actual_mut() {
+        // Se puede responder desde el Centro de mando o un aviso, sin que la
+        // pestaña sea la activa.
+        let duena = self.pestanas.iter_mut().find(|p| {
+            p.sesion.as_ref().is_some_and(|s| {
+                s.actividad()
+                    .permisos
+                    .iter()
+                    .any(|x| x.request_id == request_id)
+            })
+        });
+        if let Some(p) = duena {
             p.respuestas.retain(|(r, _), _| *r != request_id);
             p.otras.retain(|(r, _), _| *r != request_id);
+            if let Some(s) = &p.sesion {
+                s.enviar(Comando::ResponderPermiso {
+                    request_id,
+                    decision,
+                });
+            }
         }
-        self.comando(Comando::ResponderPermiso {
-            request_id,
-            decision,
-        });
         cx.notify();
     }
 
@@ -1068,10 +1138,19 @@ impl Deck {
         if let Some(p) = self.actual_mut() {
             p.vista = vista;
             p.solo_chat = false;
+            p.lista.remeasure();
             p.visor = None;
         }
         self.guardar_disposicion();
         cx.notify();
+    }
+
+    pub fn alternar_amplio(&mut self, cx: &mut Context<Self>) {
+        let v = match self.actual().map(|p| p.vista) {
+            Some(Vista::Amplio) => Vista::Flujo,
+            _ => Vista::Amplio,
+        };
+        self.elegir_vista(v, cx);
     }
 
     fn guardar_disposicion(&mut self) {
@@ -1257,6 +1336,7 @@ impl Deck {
         let v = match self.actual().map(|p| p.vista) {
             Some(Vista::Flujo) => Vista::Global,
             Some(Vista::Global) => Vista::Detalle,
+            Some(Vista::Detalle) => Vista::Amplio,
             _ => Vista::Flujo,
         };
         self.elegir_vista(v, cx);
@@ -1270,6 +1350,9 @@ impl Deck {
         }
         if self.cambiador.take().is_some() || self.menu.take().is_some() {
             return;
+        }
+        if std::mem::take(&mut self.centro) {
+            return self.enfocar(window, cx);
         }
         let Some(p) = self.actual_mut() else { return };
         if !p.sugerencias.is_empty() {

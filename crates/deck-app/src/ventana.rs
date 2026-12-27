@@ -4,6 +4,7 @@
 use gpui::{prelude::*, *};
 
 use crate::app::{CHAT_MAX, CHAT_MIN, Capa, Deck, Pestana, Vista};
+use crate::centro::LISTA_AGENTES;
 use crate::componentes::*;
 use crate::ordenes::Ejecutar;
 use crate::tema::{Estado, Tema, fuente};
@@ -17,6 +18,7 @@ impl Render for Deck {
         let t = *cx.global::<Tema>();
         let titulo = self.barra_titulo(&t, window, cx);
         let cuerpo = match self.actual() {
+            _ if self.centro => self.vista_centro(&t, cx).into_any_element(),
             Some(p) => self.cuerpo(p, &t, window, cx).into_any_element(),
             None => self.sin_pestanas(&t, cx).into_any_element(),
         };
@@ -26,10 +28,10 @@ impl Render for Deck {
             .relative()
             .flex()
             .flex_col()
-            // Con pestañas el foco es siempre del campo de texto: si la raíz lo
+            // Con una pestaña a la vista el foco es siempre del campo de texto: si la raíz lo
             // aceptara, cualquier clic se lo quitaría.
             .when(
-                self.pestanas.is_empty() && !self.capa_con_foco_propio(),
+                (self.pestanas.is_empty() || self.centro) && !self.capa_con_foco_propio(),
                 |d| d.track_focus(&self.foco),
             )
             .bg(t.fondo)
@@ -229,7 +231,8 @@ impl Deck {
                             .on_click(
                                 cx.listener(|d, _, w, cx| d.alternar_capa(Capa::Paleta, w, cx)),
                             ),
-                    ),
+                    )
+                    .child(self.boton_centro(t, cx)),
             )
             .child(
                 div()
@@ -251,6 +254,43 @@ impl Deck {
                     ))
                     .child(control("cerrar", "ui/cerrar.svg", WindowControlArea::Close)),
             )
+    }
+
+    fn boton_centro(&self, t: &Tema, cx: &mut Context<Self>) -> Stateful<Div> {
+        let n = self.pendientes();
+        let hover = t.hover;
+        div()
+            .id("centro-de-mando")
+            .h(px(28.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(10.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(if self.centro { t.acento } else { t.borde })
+            .bg(if self.centro { t.acento_suave } else { t.fondo })
+            .when(self.centro, |d| d.text_color(t.acento))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .font_weight(FontWeight::MEDIUM)
+            .child("Centro de mando")
+            .when(n > 0, |d| {
+                d.child(
+                    div()
+                        .h(px(18.))
+                        .px(px(6.))
+                        .rounded(px(5.))
+                        .bg(t.espera)
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.sobre_color)
+                        .child(n.to_string()),
+                )
+            })
+            .tooltip(pista_de("Todas las sesiones de un vistazo (Ctrl 0)"))
+            .on_click(cx.listener(|d, _, w, cx| d.alternar_centro(w, cx)))
     }
 
     fn sin_pestanas(&self, t: &Tema, cx: &mut Context<Self>) -> Div {
@@ -296,9 +336,14 @@ impl Deck {
                 .child(self.chat(p, a, ancho, t, window, cx));
         }
         let panel = if self.salud { crate::salud::ANCHO } else { 0. };
-        let chat = self
-            .ancho_chat
-            .min(ancho - BARRA_LATERAL - panel - CENTRO_MIN)
+        let amplio = p.vista == Vista::Amplio;
+        let chat = if amplio {
+            ancho - BARRA_LATERAL - panel - LISTA_AGENTES
+        } else {
+            self.ancho_chat
+        };
+        let chat = chat
+            .min(ancho - BARRA_LATERAL - panel - if amplio { LISTA_AGENTES } else { CENTRO_MIN })
             .max(CHAT_MIN);
 
         let centro = match a {
@@ -315,6 +360,7 @@ impl Deck {
                     "Retomando la sesión…"
                 }),
             Some(a) => match p.vista {
+                Vista::Amplio => self.lista_agentes(p, a, t, cx),
                 Vista::Flujo => self.vista_flujo(p, a, t, cx),
                 Vista::Global => {
                     self.vista_global(p, a, ancho - BARRA_LATERAL - panel - chat - 10., t, cx)
@@ -328,36 +374,38 @@ impl Deck {
             .min_h_0()
             .flex()
             .child(self.chat(p, a, chat, t, window, cx))
-            .child(
-                div()
-                    .id("divisor")
-                    .w(px(9.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .border_l_1()
-                    .border_color(t.borde)
-                    .cursor_col_resize()
-                    .child(
-                        div()
-                            .w(px(3.))
-                            .h(px(36.))
-                            .rounded(px(2.))
-                            .bg(if self.arrastrando {
-                                t.acento
-                            } else {
-                                t.borde_fuerte
+            .when(!amplio, |d| {
+                d.child(
+                    div()
+                        .id("divisor")
+                        .w(px(9.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .border_l_1()
+                        .border_color(t.borde)
+                        .cursor_col_resize()
+                        .child(
+                            div()
+                                .w(px(3.))
+                                .h(px(36.))
+                                .rounded(px(2.))
+                                .bg(if self.arrastrando {
+                                    t.acento
+                                } else {
+                                    t.borde_fuerte
+                                }),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|d, _, _, cx| {
+                                d.arrastrando = true;
+                                cx.notify();
                             }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|d, _, _, cx| {
-                            d.arrastrando = true;
-                            cx.notify();
-                        }),
-                    ),
-            )
+                        ),
+                )
+            })
             .child(centro.relative().h_full().overflow_hidden())
             .when(self.salud, |d| {
                 d.children(a.map(|a| self.panel_salud(p, a, t, cx)))

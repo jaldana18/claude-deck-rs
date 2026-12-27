@@ -24,6 +24,8 @@ pub enum Orden {
     VistaFlujo,
     VistaGlobal,
     VistaDetalle,
+    VistaAmplia,
+    Centro,
     SiguientePermiso,
     BuscarEnChat,
     IrAlFinal,
@@ -99,7 +101,7 @@ pub const TABLA: &[Entrada] = &[
         Orden::NuevaPestana,
         PESTANAS,
         "Abrir un proyecto",
-        &["ctrl-t"],
+        &["ctrl-t", "ctrl-n"],
     ),
     e(
         Orden::CerrarPestana,
@@ -201,6 +203,8 @@ pub const TABLA: &[Entrada] = &[
     e(Orden::VistaFlujo, VISTAS, "Ver Flujo", &["alt-1"]),
     e(Orden::VistaGlobal, VISTAS, "Ver Global", &["alt-2"]),
     e(Orden::VistaDetalle, VISTAS, "Ver Detalle", &["alt-3"]),
+    e(Orden::VistaAmplia, VISTAS, "Chat amplio", &["alt-4"]),
+    e(Orden::Centro, VISTAS, "Centro de mando", &["ctrl-0"]),
     e(
         Orden::Salud,
         VISTAS,
@@ -287,6 +291,27 @@ pub fn tecla_visible(t: &str) -> String {
         .join(" ")
 }
 
+impl Orden {
+    fn es_de_la_conversacion(self) -> bool {
+        matches!(
+            self,
+            Orden::RenombrarPestana
+                | Orden::SoloChat
+                | Orden::CambiarVista
+                | Orden::VistaFlujo
+                | Orden::VistaGlobal
+                | Orden::VistaAmplia
+                | Orden::VistaDetalle
+                | Orden::Salud
+                | Orden::BuscarEnChat
+                | Orden::IrAlFinal
+                | Orden::CopiarRespuesta
+                | Orden::EnfocarMensaje
+                | Orden::Compactar
+        )
+    }
+}
+
 pub fn tecla_de(o: Orden) -> Option<String> {
     TABLA
         .iter()
@@ -297,6 +322,11 @@ pub fn tecla_de(o: Orden) -> Option<String> {
 
 impl Deck {
     pub fn ejecutar(&mut self, o: Orden, window: &mut Window, cx: &mut Context<Self>) {
+        // Lo que actúa sobre la conversación la trae antes a la vista.
+        if self.centro && o.es_de_la_conversacion() {
+            self.centro = false;
+            self.enfocar(window, cx);
+        }
         match o {
             Orden::Paleta => self.alternar_capa(Capa::Paleta, window, cx),
             Orden::Sesiones => self.alternar_capa(Capa::Sesiones, window, cx),
@@ -317,6 +347,8 @@ impl Deck {
             Orden::CambiarVista => self.siguiente_vista(cx),
             Orden::VistaFlujo => self.elegir_vista(Vista::Flujo, cx),
             Orden::VistaGlobal => self.elegir_vista(Vista::Global, cx),
+            Orden::VistaAmplia => self.alternar_amplio(cx),
+            Orden::Centro => self.alternar_centro(window, cx),
             Orden::VistaDetalle => self.elegir_vista(Vista::Detalle, cx),
             Orden::Salud => {
                 self.salir_de_solo_chat(cx);
@@ -329,7 +361,7 @@ impl Deck {
             Orden::CopiarRespuesta => self.copiar_respuesta(cx),
             Orden::EnfocarMensaje => self.enfocar(window, cx),
             Orden::Detener => {
-                if self.actual().is_some_and(|p| p.ocupada()) {
+                if !self.centro && self.actual().is_some_and(|p| p.ocupada()) {
                     self.detener(cx)
                 }
             }

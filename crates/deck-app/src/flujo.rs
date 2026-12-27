@@ -322,6 +322,7 @@ impl Deck {
             .child(self.selector_vista(p, t, cx))
             .child(camino)
             .child(div().flex_1())
+            .children(abierto.and_then(|g| self.boton_detener(a, g, t, cx)))
             .when(abierto.is_none(), |d| d.child(self.cifras(p, a, t)))
     }
 
