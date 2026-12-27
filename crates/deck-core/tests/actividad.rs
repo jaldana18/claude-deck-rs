@@ -44,8 +44,7 @@ fn reproducir(nombre: &str) -> Actividad {
 }
 
 fn tarjeta_de<'a>(a: &'a Actividad, herramienta: &str) -> &'a deck_core::Tarjeta {
-    a.tarjetas
-        .iter()
+    a.tarjetas()
         .find(|t| t.herramienta == herramienta)
         .unwrap_or_else(|| panic!("no hay tarjeta de {herramienta}"))
 }
@@ -156,4 +155,33 @@ fn subagente_arma_el_arbol() {
             .iter()
             .any(|e| matches!(e, Entrada::Encargo { agente, .. } if *agente == sub.id))
     );
+}
+
+#[test]
+fn cada_agente_conserva_solo_sus_ultimas_llamadas() {
+    use deck_core::actividad::LIMITE_LLAMADAS;
+    use serde_json::json;
+    let mut a = Actividad::new();
+    let uso = |id: &str| {
+        Mensaje::desde_valor(json!({"type":"assistant","parent_tool_use_id":null,
+            "message":{"content":[{"type":"tool_use","id":id,"name":"Bash","input":{}}]}}))
+    };
+    let resultado = |id: &str| {
+        Mensaje::desde_valor(json!({"type":"user","parent_tool_use_id":null,
+            "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":"ok"}]}}))
+    };
+    // Una llamada que queda en curso desde el principio no se suelta nunca.
+    a.aplicar(&uso("en-curso"), 0);
+    for i in 0..20 {
+        let id = format!("t{i}");
+        a.aplicar(&uso(&id), i);
+        a.aplicar(&resultado(&id), i);
+    }
+    let ids: Vec<_> = a.llamadas(PRINCIPAL).map(|t| t.id.clone()).collect();
+    assert_eq!(ids.len(), LIMITE_LLAMADAS);
+    assert_eq!(ids[0], "en-curso");
+    assert_eq!(ids.last().unwrap(), "t19");
+    assert!(a.tarjeta("t0").is_none(), "la más vieja salió de memoria");
+    assert_eq!(a.ultima_llamada(PRINCIPAL).unwrap().id, "t19");
+    assert_eq!(a.agente(PRINCIPAL).unwrap().llamadas_totales, 21);
 }

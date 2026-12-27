@@ -4,7 +4,7 @@
 //! No hace E/S ni lee el reloj: el instante llega como parámetro, así que se
 //! prueba reproduciendo capturas reales.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use claude_protocol::mensajes::{Bloque, EventoStream, Sistema};
 use claude_protocol::{
@@ -34,7 +34,6 @@ pub enum Cambio {
 pub struct Actividad {
     pub session_id: Option<String>,
     pub agentes: Vec<Agente>,
-    pub tarjetas: Vec<Tarjeta>,
     pub linea: Vec<Entrada>,
     pub permisos: Vec<Permiso>,
     pub salud: Salud,
@@ -42,7 +41,10 @@ pub struct Actividad {
     /// Texto que el modelo está escribiendo, por agente.
     pub en_curso: HashMap<IdAgente, String>,
     pub ocupado: bool,
-    indice_tarjetas: HashMap<String, usize>,
+    /// Llamadas en memoria; las viejas se sueltan (ver `LIMITE_LLAMADAS`).
+    tarjetas: HashMap<String, Tarjeta>,
+    /// Orden de llegada de las llamadas de cada agente.
+    orden: HashMap<IdAgente, VecDeque<String>>,
     /// `task_id` → agente.
     tareas: HashMap<String, IdAgente>,
     /// Peticiones originales, necesarias para responder al CLI.
@@ -51,6 +53,11 @@ pub struct Actividad {
 }
 
 const HERRAMIENTAS_AGENTE: [&str; 2] = ["Agent", "Task"];
+
+/// Llamadas que cada agente conserva en memoria. La UI muestra 3, 5 u 8; de
+/// las más viejas solo quedan los totales del agente. Las que siguen en curso
+/// o esperan permiso no se sueltan aunque se pase el límite.
+pub const LIMITE_LLAMADAS: usize = 8;
 
 impl Actividad {
     pub fn new() -> Self {
@@ -71,8 +78,30 @@ impl Actividad {
             .filter(move |a| a.padre.as_deref() == Some(id))
     }
 
+    /// `None` si la llamada ya salió de memoria por el límite.
     pub fn tarjeta(&self, id: &str) -> Option<&Tarjeta> {
-        self.indice_tarjetas.get(id).map(|&i| &self.tarjetas[i])
+        self.tarjetas.get(id)
+    }
+
+    /// Llamadas en memoria de un agente, de la más vieja a la más nueva.
+    pub fn llamadas<'a>(
+        &'a self,
+        agente: &str,
+    ) -> impl DoubleEndedIterator<Item = &'a Tarjeta> + 'a {
+        self.orden
+            .get(agente)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.tarjetas.get(id))
+    }
+
+    pub fn ultima_llamada(&self, agente: &str) -> Option<&Tarjeta> {
+        self.llamadas(agente).next_back()
+    }
+
+    /// Todas las llamadas en memoria, sin orden definido.
+    pub fn tarjetas(&self) -> impl Iterator<Item = &Tarjeta> {
+        self.tarjetas.values()
     }
 
     pub fn solicitud(&self, request_id: &str) -> Option<&PermisoSolicitado> {
@@ -84,8 +113,32 @@ impl Actividad {
     }
 
     fn tarjeta_mut(&mut self, id: &str) -> Option<&mut Tarjeta> {
-        let i = *self.indice_tarjetas.get(id)?;
-        Some(&mut self.tarjetas[i])
+        self.tarjetas.get_mut(id)
+    }
+
+    /// Suelta las llamadas terminadas más viejas mientras el agente pase del
+    /// límite.
+    fn recortar(&mut self, agente: &str, c: &mut Vec<Cambio>) {
+        let Some(cola) = self.orden.get_mut(agente) else {
+            return;
+        };
+        while cola.len() > LIMITE_LLAMADAS {
+            let soltable = cola
+                .iter()
+                .position(|id| self.tarjetas.get(id).is_none_or(|t| t.estado.terminada()));
+            let Some(pos) = soltable else { break };
+            if let Some(id) = cola.remove(pos) {
+                self.tarjetas.remove(&id);
+                c.push(Cambio::Tarjeta(id));
+            }
+        }
+    }
+
+    fn recortar_todos(&mut self, c: &mut Vec<Cambio>) {
+        let agentes: Vec<_> = self.orden.keys().cloned().collect();
+        for a in agentes {
+            self.recortar(&a, c);
+        }
     }
 
     fn empujar(&mut self, e: Entrada, cambios: &mut Vec<Cambio>) {
@@ -151,7 +204,9 @@ impl Actividad {
             } else {
                 t.estado = EstadoTarjeta::Ejecutando;
             }
+            let agente = t.agente.clone();
             c.push(Cambio::Tarjeta(id));
+            self.recortar(&agente, &mut c);
         }
         c
     }
@@ -498,24 +553,34 @@ impl Actividad {
             c.push(Cambio::Tarjeta(id.to_owned()));
         } else {
             let lanza_agente = HERRAMIENTAS_AGENTE.contains(&nombre);
-            self.tarjetas.push(Tarjeta {
-                id: id.to_owned(),
-                agente: agente.clone(),
-                herramienta: nombre.to_owned(),
-                nombre_visible: None,
-                mcp: mcp_de(nombre),
-                entrada,
-                resultado: None,
-                detalle: None,
-                estado,
-                permiso: None,
-                lanza_agente,
-                inicio_ms: ms,
-                fin_ms: None,
-            });
-            self.indice_tarjetas
-                .insert(id.to_owned(), self.tarjetas.len() - 1);
+            self.tarjetas.insert(
+                id.to_owned(),
+                Tarjeta {
+                    id: id.to_owned(),
+                    agente: agente.clone(),
+                    herramienta: nombre.to_owned(),
+                    nombre_visible: None,
+                    mcp: mcp_de(nombre),
+                    entrada,
+                    resultado: None,
+                    detalle: None,
+                    estado,
+                    permiso: None,
+                    lanza_agente,
+                    inicio_ms: ms,
+                    fin_ms: None,
+                },
+            );
+            self.orden
+                .entry(agente.clone())
+                .or_default()
+                .push_back(id.to_owned());
+            if let Some(a) = self.agente_mut(agente) {
+                a.llamadas_totales += 1;
+            }
             c.push(Cambio::Tarjeta(id.to_owned()));
+            c.push(Cambio::Agente(agente.clone()));
+            self.recortar(agente, c);
             self.empujar(Entrada::Tarjeta { id: id.to_owned() }, c);
             if lanza_agente && self.agente(id).is_none() {
                 self.agentes
@@ -558,10 +623,12 @@ impl Actividad {
         };
         t.fin_ms = Some(ms);
         let lanza_agente = t.lanza_agente;
+        let agente = t.agente.clone();
         c.push(Cambio::Tarjeta(id.to_owned()));
         if lanza_agente {
             self.terminar_agente(id, if es_error { "failed" } else { "completed" }, ms, c);
         }
+        self.recortar(&agente, c);
     }
 
     fn permiso_pedido(
@@ -622,7 +689,7 @@ impl Actividad {
 
     /// Un turno que no terminó bien deja interrumpido lo que seguía abierto.
     fn cortar_en_curso(&mut self, ms: u64, c: &mut Vec<Cambio>) {
-        for t in self.tarjetas.iter_mut().filter(|t| !t.estado.terminada()) {
+        for t in self.tarjetas.values_mut().filter(|t| !t.estado.terminada()) {
             t.estado = EstadoTarjeta::Interrumpida;
             t.permiso = None;
             t.fin_ms = Some(ms);
@@ -642,6 +709,7 @@ impl Actividad {
             self.solicitudes.clear();
             c.push(Cambio::Permisos);
         }
+        self.recortar_todos(c);
     }
 }
 

@@ -30,6 +30,8 @@ pub struct Agente {
     pub estado: EstadoAgente,
     pub tokens: u64,
     pub usos_herramientas: u64,
+    /// Llamadas hechas en la sesión, incluidas las que ya salieron de memoria.
+    pub llamadas_totales: u64,
     pub ultima_herramienta: Option<String>,
     pub resumen: Option<String>,
     pub inicio_ms: u64,
@@ -47,6 +49,7 @@ impl Agente {
             estado: EstadoAgente::Trabajando,
             tokens: 0,
             usos_herramientas: 0,
+            llamadas_totales: 0,
             ultima_herramienta: None,
             resumen: None,
             inicio_ms,
