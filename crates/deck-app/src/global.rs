@@ -34,6 +34,7 @@ impl Deck {
         let columnas = ((util + HUECO) / (CELDA_MIN + HUECO)).floor().max(1.);
         let ancho_celda = ((util + HUECO) / columnas - HUECO).floor().min(420.);
         let estado = |g: &Agente| pr::estado_agente(a, g, p.detenida).0;
+        let fuera = self.agentes_fuera(p, a);
         let filtros = div()
             .flex()
             .flex_wrap()
@@ -46,7 +47,11 @@ impl Deck {
                     .iter()
                     .enumerate()
                     .filter_map(|(i, (e, uno, varios))| {
-                        let n = a.agentes.iter().filter(|g| estado(g) == *e).count();
+                        let n = a
+                            .agentes
+                            .iter()
+                            .filter(|g| estado(g) == *e && !fuera.contains(&g.id))
+                            .count();
                         let activo = p.filtro == Some(*e);
                         if n == 0 && !activo {
                             return None;
@@ -84,7 +89,7 @@ impl Deck {
                     }),
             );
 
-        let pasa = |g: &&Agente| p.filtro.is_none_or(|f| estado(g) == f);
+        let pasa = |g: &&Agente| !fuera.contains(&g.id) && p.filtro.is_none_or(|f| estado(g) == f);
         let mut cuerpo = div()
             .id("global")
             .flex_1()
@@ -210,6 +215,8 @@ impl Deck {
                     }),
             );
         }
+
+        cuerpo = cuerpo.children(self.linea_antiguos(p, a, t, cx));
 
         div()
             .flex_1()

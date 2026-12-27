@@ -17,6 +17,9 @@ pub enum Orden {
     PestanaSiguiente,
     PestanaAnterior,
     UltimaPestana,
+    MoverIzquierda,
+    MoverDerecha,
+    UmbralAgentes,
     /// Posición en la barra, desde 0; la 8 es siempre la última.
     Pestana(usize),
     SoloChat,
@@ -188,6 +191,18 @@ pub const TABLA: &[Entrada] = &[
         &["ctrl-q"],
     ),
     e(
+        Orden::MoverIzquierda,
+        PESTANAS,
+        "Mover la pestaña a la izquierda",
+        &["ctrl-shift-pageup"],
+    ),
+    e(
+        Orden::MoverDerecha,
+        PESTANAS,
+        "Mover la pestaña a la derecha",
+        &["ctrl-shift-pagedown"],
+    ),
+    e(
         Orden::Pestana(0),
         PESTANAS,
         "Ir a la pestaña 1",
@@ -251,6 +266,12 @@ pub const TABLA: &[Entrada] = &[
         Orden::SoloChatNuevas,
         VISTAS,
         "Abrir las pestañas nuevas en Solo chat",
+        &[],
+    ),
+    e(
+        Orden::UmbralAgentes,
+        VISTAS,
+        "Desde cuándo ocultar los agentes terminados",
         &[],
     ),
     e(Orden::CambiarVista, VISTAS, "Cambiar de vista", &["ctrl-e"]),
@@ -366,6 +387,8 @@ pub fn tecla_visible(t: &str) -> String {
             "escape" => "Esc".to_owned(),
             "tab" => "Tab".to_owned(),
             "end" => "Fin".to_owned(),
+            "pageup" => "RePág".to_owned(),
+            "pagedown" => "AvPág".to_owned(),
             p => p.to_uppercase(),
         })
         .collect::<Vec<_>>()
@@ -435,6 +458,16 @@ impl Deck {
             Orden::PestanaSiguiente => self.avanzar_pestana(1, window, cx),
             Orden::PestanaAnterior => self.avanzar_pestana(-1, window, cx),
             Orden::UltimaPestana => self.ultima_pestana(window, cx),
+            Orden::MoverIzquierda => self.mover_activa(-1, cx),
+            Orden::MoverDerecha => self.mover_activa(1, cx),
+            Orden::UmbralAgentes => {
+                let v = window.viewport_size();
+                self.menu = Some(crate::app::Menu::Umbral(point(
+                    v.width / 2. - px(125.),
+                    v.height / 4.,
+                )));
+                cx.notify();
+            }
             Orden::Pestana(n) => {
                 let ultima = self.pestanas.len().saturating_sub(1);
                 self.elegir_pestana(if n == 8 { ultima } else { n }, window, cx)

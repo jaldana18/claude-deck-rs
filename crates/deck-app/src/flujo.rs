@@ -55,8 +55,12 @@ fn x_nivel(nivel: usize) -> f32 {
     X_COLUMNA + (nivel - 1) as f32 * (ANCHO_AGENTE + HUECO)
 }
 
-fn disponer(a: &Actividad, todos: bool) -> Disposicion {
-    let subagentes: Vec<&Agente> = a.agentes.iter().filter(|g| g.id != PRINCIPAL).collect();
+fn disponer(a: &Actividad, todos: bool, fuera: &HashSet<String>) -> Disposicion {
+    let subagentes: Vec<&Agente> = a
+        .agentes
+        .iter()
+        .filter(|g| g.id != PRINCIPAL && !fuera.contains(&g.id))
+        .collect();
     // Primero los vivos; los terminados completan el cupo, del más reciente al
     // más viejo. Un hijo visible obliga a mostrar a su padre.
     let mut visibles: HashSet<&str> = HashSet::new();
@@ -353,7 +357,7 @@ impl Deck {
 
     fn arbol(&self, p: &Pestana, a: &Actividad, t: &Tema, cx: &mut Context<Self>) -> Div {
         let z = p.zoom;
-        let d = disponer(a, p.todos);
+        let d = disponer(a, p.todos, &self.agentes_fuera(p, a));
         let ahora = ahora_ms();
         let mut aristas = Vec::new();
         let mut nodos: Vec<AnyElement> = Vec::new();
@@ -480,10 +484,15 @@ impl Deck {
                     .text_size(px(12.))
                     .text_color(t.texto_2)
                     .child(self.control_zoom(z, t, cx))
-                    .child(div().px(px(4.)).rounded(px(4.)).bg(t.fondo).child(if solo {
-                        "Aquí aparece cada agente con su última llamada en cuanto empiece a trabajar"
-                    } else {
-                        "Una llamada por agente: la que hace ahora o la última que hizo"
+                    .child(div().px(px(4.)).rounded(px(4.)).bg(t.fondo).map(|d| {
+                        match self.linea_antiguos(p, a, t, cx) {
+                            Some(l) => d.child(l),
+                            None => d.child(if solo {
+                                "Aquí aparece cada agente con su última llamada en cuanto empiece a trabajar"
+                            } else {
+                                "Una llamada por agente: la que hace ahora o la última que hizo"
+                            }),
+                        }
                     })),
             )
     }
@@ -1368,7 +1377,7 @@ mod tests {
         lanzar(&mut a, "x", None, 1);
         lanzar(&mut a, "y", None, 2);
         lanzar(&mut a, "x1", Some("x"), 3);
-        let d = disponer(&a, false);
+        let d = disponer(&a, false, &HashSet::new());
         let n = |id: &str| d.agentes.iter().find(|n| n.id == id).unwrap();
         assert_eq!(n("x").x, X_COLUMNA);
         assert!(n("x1").x > n("x").x);
@@ -1391,16 +1400,16 @@ mod tests {
         for i in 0..8 {
             lanzar(&mut a, &format!("v{i}"), None, 100 + i);
         }
-        let d = disponer(&a, false);
+        let d = disponer(&a, false, &HashSet::new());
         assert_eq!(d.agentes.len(), 8);
         assert_eq!(d.ocultos, 10);
         assert!(d.agentes.iter().all(|n| n.id.starts_with('v')));
-        assert_eq!(disponer(&a, true).ocultos, 0);
+        assert_eq!(disponer(&a, true, &HashSet::new()).ocultos, 0);
     }
 
     #[test]
     fn sin_agentes_solo_queda_el_principal() {
-        let d = disponer(&Actividad::new(), false);
+        let d = disponer(&Actividad::new(), false, &HashSet::new());
         assert!(d.agentes.is_empty());
         assert_eq!(d.ocultos, 0);
         assert!(d.y_principal > 0.);

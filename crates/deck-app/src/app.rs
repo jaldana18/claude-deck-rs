@@ -27,6 +27,7 @@ use crate::configuracion::Configuracion;
 use crate::consolas::Tui;
 use crate::importar::{self, PorConfirmar};
 use crate::markdown;
+use crate::orden_pestanas::Desplazos;
 use crate::pestanas;
 use crate::presentacion::{self as pr, Fila, Linea, Tipo, Vista as Vistazo};
 use crate::ramas::{self, Repositorio};
@@ -80,6 +81,8 @@ pub enum Menu {
     Respaldo,
     /// Menú contextual de una pestaña, donde se hizo clic.
     Pestana(usize, Point<Pixels>),
+    /// Desde cuándo se ocultan los agentes terminados.
+    Umbral(Point<Pixels>),
     /// Las pestañas que no caben en la barra.
     MasPestanas(Point<Pixels>),
     /// Modelos con los que repetir el turno que acaba en esa entrada.
@@ -208,6 +211,7 @@ pub struct Pestana {
     pub tema: Option<String>,
     /// Lo puso el usuario: no se deduce de la conversación.
     pub titulo_manual: bool,
+    pub creada_ms: u64,
     pub cwd: PathBuf,
     pub sesion: Option<Sesion>,
     pub modelos: Vec<Modelo>,
@@ -274,6 +278,8 @@ pub struct Pestana {
     pub plegado: HashMap<String, bool>,
     pub zoom: f32,
     pub todos: bool,
+    /// Enseña también los agentes que terminaron hace rato.
+    pub ver_antiguos: bool,
     pub filtro: Option<Estado>,
     pub respuestas: HashMap<(String, usize), Vec<String>>,
     /// Respuesta escrita a mano a una pregunta.
@@ -312,6 +318,7 @@ impl Pestana {
             },
             tema: pestanas::tema_guardado(g),
             titulo_manual: g.titulo_manual,
+            creada_ms: g.creada_ms,
             cwd: g.cwd.clone(),
             sesion: None,
             modelos: Vec::new(),
@@ -365,6 +372,7 @@ impl Pestana {
             plegado: HashMap::new(),
             zoom: 1.,
             todos: false,
+            ver_antiguos: false,
             filtro: None,
             respuestas: HashMap::new(),
             otras: HashMap::new(),
@@ -577,6 +585,12 @@ pub struct Deck {
     /// Ids de pestaña, de la usada más recientemente a la que menos.
     pub recientes: Vec<String>,
     pub transicion: Option<pestanas::Transicion>,
+    pub desplazos: Desplazos,
+    pub arrastrada: Option<String>,
+    /// Primera pestaña a la vista cuando no caben todas.
+    pub primera: std::cell::Cell<usize>,
+    /// 0 si no se oculta ninguno.
+    pub horas_antiguos: u64,
     /// Dónde quedó pintado el indicador de la pestaña activa.
     pub indicador: std::cell::Cell<Option<f32>>,
     pub cerradas: Vec<PestanaGuardada>,
@@ -707,6 +721,10 @@ impl Deck {
             hwnd: manija(window),
             recientes: Vec::new(),
             transicion: None,
+            desplazos: Desplazos::default(),
+            arrastrada: None,
+            primera: Default::default(),
+            horas_antiguos: crate::antiguos::umbral_guardado(ajustes),
             indicador: Default::default(),
             cerradas: Vec::new(),
             renombrando: None,

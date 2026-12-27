@@ -444,7 +444,11 @@ impl Deck {
                     Orden::ModoBandeja => Some(crate::bandeja::activa()),
                     _ => None,
                 }
-                .map(|si| if si { "Sí" } else { "No" }.to_owned());
+                .map(|si| if si { "Sí" } else { "No" }.to_owned())
+                .or_else(|| {
+                    (*o == Orden::UmbralAgentes)
+                        .then(|| crate::antiguos::nombre_umbral(self.horas_antiguos))
+                });
                 fila.child(principal(titulo.into()))
                     .children(valor.map(nota))
                     .children(ordenes::tecla_de(*o).map(|k| tecla(k, &t)))

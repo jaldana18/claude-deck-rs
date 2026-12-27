@@ -30,28 +30,41 @@ impl Deck {
         }
         let actual = a.agente(&p.agente_detalle).or_else(|| a.agente(PRINCIPAL));
         let Some(g) = actual else { return base };
-        let pos = a.agentes.iter().position(|x| x.id == g.id).unwrap_or(0);
+        let fuera = self.agentes_fuera(p, a);
+        // El que se está mirando no desaparece aunque se haga viejo.
+        let lista: Vec<&Agente> = a
+            .agentes
+            .iter()
+            .filter(|x| x.id == g.id || !fuera.contains(&x.id))
+            .collect();
+        let pos = lista.iter().position(|x| x.id == g.id).unwrap_or(0);
 
-        let tira =
-            div()
-                .id("tira")
-                .flex_none()
-                .max_h(px(90.))
-                .overflow_y_scroll()
-                .px(px(16.))
-                .pb(px(10.))
-                .border_b_1()
-                .border_color(t.borde)
-                .child(
-                    div()
-                        .pl(px(3.))
-                        .text_size(px(12.))
-                        .line_height(px(16.))
-                        .text_color(t.texto_2)
-                        .child(pr::plural(a.agentes.len(), "agente", "agentes")),
-                )
-                .child(div().flex().flex_wrap().pt(px(2.)).children(
-                    a.agentes.iter().enumerate().map(|(i, x)| {
+        let tira = div()
+            .id("tira")
+            .flex_none()
+            .max_h(px(90.))
+            .overflow_y_scroll()
+            .px(px(16.))
+            .pb(px(10.))
+            .border_b_1()
+            .border_color(t.borde)
+            .child(
+                div()
+                    .pl(px(3.))
+                    .flex()
+                    .gap(px(14.))
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(t.texto_2)
+                    .child(pr::plural(lista.len(), "agente", "agentes"))
+                    .children(self.linea_antiguos(p, a, t, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .pt(px(2.))
+                    .children(lista.iter().enumerate().map(|(i, x)| {
                         let (e, nombre) = pr::estado_agente(a, x, p.detenida);
                         let id = x.id.clone();
                         div()
@@ -69,8 +82,8 @@ impl Deck {
                             .child(simbolo(e, 13., t, cx))
                             .tooltip(pista_de(format!("{}: {nombre}", pr::nombre_agente(x))))
                             .on_click(cx.listener(move |d, _, _, cx| d.ver_detalle(id.clone(), cx)))
-                    }),
-                ));
+                    })),
+            );
 
         let ahora = ahora_ms();
         let llamadas: Vec<&Tarjeta> = a.llamadas(&g.id).collect();
@@ -124,7 +137,7 @@ impl Deck {
                 .child(self.selector_vista(p, t, cx)),
         )
         .child(tira)
-        .child(self.cabecera_agente(p, a, g, pos, ahora, t, cx))
+        .child(self.cabecera_agente(p, a, g, &lista, pos, ahora, t, cx))
         .child(linea)
         .children(self.archivos_cambiados(a, g, t, cx))
     }
@@ -135,6 +148,7 @@ impl Deck {
         p: &Pestana,
         a: &Actividad,
         g: &Agente,
+        lista: &[&Agente],
         pos: usize,
         ahora: u64,
         t: &Tema,
@@ -142,7 +156,7 @@ impl Deck {
     ) -> Div {
         let (e, nombre) = pr::estado_agente(a, g, p.detenida);
         let principal = g.id == PRINCIPAL;
-        let vecino = |i: Option<usize>| i.and_then(|i| a.agentes.get(i)).map(|x| x.id.clone());
+        let vecino = |i: Option<usize>| i.and_then(|i| lista.get(i)).map(|x| x.id.clone());
         let anterior = vecino(pos.checked_sub(1));
         let siguiente = vecino(Some(pos + 1));
         let saltar = |id: &'static str,

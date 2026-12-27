@@ -9,6 +9,7 @@
 //! del usuario.
 
 mod actualizar;
+mod antiguos;
 mod app;
 mod avisos;
 mod bandeja;
@@ -26,6 +27,7 @@ mod flujo;
 mod global;
 mod importar;
 mod markdown;
+mod orden_pestanas;
 mod ordenes;
 mod pestanas;
 mod presentacion;

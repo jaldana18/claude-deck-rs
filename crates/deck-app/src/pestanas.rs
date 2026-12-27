@@ -1,5 +1,5 @@
 //! Barra de pestañas: reparto del ancho, renombrar en el sitio, menú contextual y
-//! cambio por orden de uso.
+//! cambio con el teclado.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -10,6 +10,7 @@ use gpui::{prelude::*, *};
 use crate::app::{Capa, Deck, Menu, Pestana, Renombrando};
 use crate::campo::{Campo, EventoCampo};
 use crate::componentes::*;
+use crate::orden_pestanas::{Arrastrada, Fantasma};
 use crate::presentacion as pr;
 use crate::tema::{Estado, Tema, radio, texto};
 
@@ -36,8 +37,9 @@ impl Reparto {
 }
 
 /// Encoge las pestañas hasta que quepan todas; si ni al mínimo caben, enseña
-/// una tanda que siempre incluye la activa.
-pub fn repartir(disponible: f32, total: usize, activa: usize) -> Reparto {
+/// una tanda que siempre incluye la activa y se mueve lo menos posible desde
+/// `primera`.
+pub fn repartir(disponible: f32, total: usize, activa: usize, primera: usize) -> Reparto {
     let cada = disponible / total.max(1) as f32 - HUECO;
     if cada >= ANCHO_MIN || total <= 1 {
         return Reparto {
@@ -52,23 +54,30 @@ pub fn repartir(disponible: f32, total: usize, activa: usize) -> Reparto {
         ancho: (sitio / cuantas as f32 - HUECO)
             .clamp(ANCHO_MIN, ANCHO_MAX)
             .floor(),
-        desde: (activa + 1).saturating_sub(cuantas),
+        desde: primera
+            .clamp((activa + 1).saturating_sub(cuantas), activa)
+            .min(total - cuantas),
         cuantas,
     }
 }
 
-/// «factura», «factura · 2»… Las que tienen nombre propio (`None`) no cuentan.
-fn numerar(carpetas: &[Option<String>]) -> Vec<Option<String>> {
+/// «factura», «factura · 2»… por antigüedad, para que mover una pestaña no le
+/// cambie el número. Las que tienen nombre propio (`None`) no cuentan.
+fn numerar(carpetas: &[(Option<String>, u64)]) -> Vec<Option<String>> {
     carpetas
         .iter()
         .enumerate()
-        .map(|(i, c)| {
+        .map(|(i, (c, creada))| {
             let c = c.as_ref()?;
-            let igual = |x: &&Option<String>| {
-                x.as_ref()
-                    .is_some_and(|x| x.to_lowercase() == c.to_lowercase())
-            };
-            Some(match carpetas[..i].iter().filter(igual).count() {
+            let igual = c.to_lowercase();
+            let antes = carpetas
+                .iter()
+                .enumerate()
+                .filter(|(j, (x, ms))| {
+                    (ms, *j) < (creada, i) && x.as_ref().is_some_and(|x| x.to_lowercase() == igual)
+                })
+                .count();
+            Some(match antes {
                 0 => c.clone(),
                 n => format!("{c} · {}", n + 1),
             })
@@ -111,7 +120,7 @@ fn punto(e: Estado, t: &Tema, cx: &App) -> Svg {
 }
 
 /// Segundos que tarda en asentarse el cambio de pestaña.
-const DURACION: f32 = 0.14;
+pub const DURACION: f32 = 0.14;
 
 pub struct Transicion {
     inicio: Option<Instant>,
@@ -129,7 +138,7 @@ impl Transicion {
 }
 
 /// Arranca rápido y frena al llegar.
-fn suavizar(x: f32) -> f32 {
+pub fn suavizar(x: f32) -> f32 {
     1. - (1. - x.clamp(0., 1.)).powi(3)
 }
 
@@ -163,10 +172,10 @@ impl Deck {
 
     /// Pone a cada pestaña su nombre en la barra; depende de las demás.
     pub fn nombrar(&mut self) {
-        let carpetas: Vec<Option<String>> = self
+        let carpetas: Vec<_> = self
             .pestanas
             .iter()
-            .map(|p| (!p.titulo_manual).then(|| carpeta(p)))
+            .map(|p| ((!p.titulo_manual).then(|| carpeta(p)), p.creada_ms))
             .collect();
         for (p, n) in self.pestanas.iter_mut().zip(numerar(&carpetas)) {
             if let Some(n) = n {
@@ -299,7 +308,9 @@ impl Deck {
             Some(_) => ancho - (ANCHO_MAX - ANCHO_MIN),
             None => ancho,
         };
-        repartir(ancho, self.pestanas.len(), self.activa)
+        let r = repartir(ancho, self.pestanas.len(), self.activa, self.primera.get());
+        self.primera.set(r.desde);
+        r
     }
 
     fn ancho_de(&self, p: &Pestana, r: &Reparto) -> f32 {
@@ -318,14 +329,32 @@ impl Deck {
             .map(|p| self.ancho_de(p, &r) + HUECO)
             .sum();
         let desde = self.transicion.as_ref().and_then(|x| x.desde);
-        let x = desde.map_or(destino, |d| d + (destino - d) * avance);
+        let x = desde.map_or(destino, |d| d + (destino - d) * avance)
+            + self
+                .actual()
+                .map_or(0., |p| self.desplazos.de(&p.id) * (r.ancho + HUECO));
         let indicador = self.actual().filter(|_| !self.centro);
         self.indicador.set(indicador.map(|_| x));
+        let (paso, primera, cuantas) = (r.ancho + HUECO, r.desde, r.cuantas);
         div()
             .relative()
             .h_full()
             .flex()
             .flex_none()
+            .on_drag_move(cx.listener(move |d, e: &DragMoveEvent<Arrastrada>, _, cx| {
+                let id = e.drag(cx).0.clone();
+                let x = f32::from(e.event.position.x - e.bounds.left());
+                let sitio = (x / paso).max(0.) as usize;
+                let a = primera + sitio.min(cuantas.saturating_sub(1));
+                let Some(de) = d.pestanas.iter().position(|p| p.id == id) else {
+                    return;
+                };
+                if d.arrastrada.as_ref() != Some(&id) {
+                    d.arrastrada = Some(id);
+                    cx.notify();
+                }
+                d.mover_pestana(de, a, cx);
+            }))
             .items_end()
             .gap(px(HUECO))
             // Se funde con el lienzo tapando la línea de la barra.
@@ -464,6 +493,8 @@ impl Deck {
             .map(|r| r.campo.clone());
         let editando = campo.is_some();
         let fija = activa && ancho >= CON_CERRAR;
+        let en_mano = cx.has_active_drag() && self.arrastrada.as_ref() == Some(&p.id);
+        let corrida = self.desplazos.de(&p.id) * (ancho + HUECO);
         let mut pista = p.titulo.clone();
         if let Some(tema) = p.tema.as_ref().filter(|x| **x != p.titulo) {
             pista += &format!("\n{tema}");
@@ -473,6 +504,7 @@ impl Deck {
             .id(("pestana", i))
             .group(grupo.clone())
             .relative()
+            .left(px(corrida))
             .h(px(33.))
             .w(px(if editando {
                 ancho.max(ANCHO_MAX)
@@ -491,6 +523,13 @@ impl Deck {
             .text_color(if activa { t.texto } else { t.texto_2 })
             .when(activa, |d| d.font_weight(FontWeight::SEMIBOLD))
             .when(!activa, |d| d.hover(|s| s.bg(t.hover)))
+            // El hueco donde caerá la que se arrastra.
+            .when(en_mano, |d| {
+                d.bg(t.acento_suave)
+                    .border_b_2()
+                    .border_color(t.acento)
+                    .opacity(0.6)
+            })
             .child(punto(estado, t, cx))
             .map(|d| match campo {
                 Some(c) => d.child(
@@ -546,6 +585,13 @@ impl Deck {
                         .group_hover(grupo, |s| s.visible())
                 })
                 .tooltip(pista_de(pista))
+                .on_drag(Arrastrada(p.id.clone()), {
+                    let titulo = p.titulo.clone();
+                    move |_, _, _, cx| {
+                        let titulo = titulo.clone();
+                        cx.new(|_| Fantasma { titulo, ancho })
+                    }
+                })
                 .on_click(cx.listener(move |d, e: &ClickEvent, w, cx| {
                     if e.click_count() == 2 {
                         d.empezar_a_renombrar(i, w, cx)
@@ -595,7 +641,7 @@ impl Deck {
         let ruta = p.cwd.display().to_string();
         let menu = div()
             .occlude()
-            .w(px(250.))
+            .w(px(300.))
             .p(px(4.))
             .flex()
             .flex_col()
@@ -608,6 +654,28 @@ impl Deck {
                 opcion("m-renombrar", "Renombrar", "F2")
                     .on_click(cx.listener(move |d, _, w, cx| d.empezar_a_renombrar(i, w, cx))),
             )
+            .when(i > 0, |d| {
+                d.child(
+                    opcion("m-izquierda", "Mover a la izquierda", "Ctrl Mayús RePág").on_click(
+                        cx.listener(move |d, _, _, cx| {
+                            d.menu = None;
+                            d.mover_pestana(i, i - 1, cx);
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
+            .when(i + 1 < self.pestanas.len(), |d| {
+                d.child(
+                    opcion("m-derecha", "Mover a la derecha", "Ctrl Mayús AvPág").on_click(
+                        cx.listener(move |d, _, _, cx| {
+                            d.menu = None;
+                            d.mover_pestana(i, i + 1, cx);
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
             .child(
                 opcion(
                     "m-modo",
@@ -756,25 +824,28 @@ mod tests {
     #[test]
     fn caben_todas_mientras_se_pueda() {
         // Nueve en una ventana de 1600.
-        let r = repartir(1030., 9, 0);
+        let r = repartir(1030., 9, 0, 0);
         assert_eq!((r.desde, r.cuantas), (0, 9));
         assert!(r.ancho >= 110. && 9. * (r.ancho + HUECO) <= 1030.);
-        assert_eq!(repartir(1030., 2, 1).ancho, ANCHO_MAX);
-        assert_eq!(repartir(1030., 0, 0).cuantas, 0);
+        assert_eq!(repartir(1030., 2, 1, 0).ancho, ANCHO_MAX);
+        assert_eq!(repartir(1030., 0, 0, 0).cuantas, 0);
     }
 
     #[test]
     fn si_no_caben_la_activa_siempre_se_ve() {
         for activa in 0..9 {
-            let r = repartir(420., 9, activa);
+            let r = repartir(420., 9, activa, 0);
             assert!(r.cuantas < 9 && r.ancho >= ANCHO_MIN);
             assert!(r.se_ve(activa), "{activa}: {r:?}");
             assert!(r.cuantas as f32 * (r.ancho + HUECO) + ANCHO_MAS <= 420.);
             assert!(r.desde + r.cuantas <= 9);
         }
+        // Elegir otra que ya se ve no mueve la tanda; una de fuera, lo justo.
+        assert_eq!(repartir(420., 9, 4, 3).desde, 3);
+        assert_eq!(repartir(420., 9, 2, 3).desde, 2);
         // Ni una sola cabe: aun así se enseña la activa.
-        assert_eq!(repartir(50., 4, 2).cuantas, 1);
-        assert!(repartir(50., 4, 2).se_ve(2));
+        assert_eq!(repartir(50., 4, 2, 0).cuantas, 1);
+        assert!(repartir(50., 4, 2, 0).se_ve(2));
     }
 
     #[test]
@@ -785,18 +856,16 @@ mod tests {
 
     #[test]
     fn las_repetidas_se_numeran() {
-        let c = |s: &str| Some(s.to_owned());
-        let r = numerar(&[c("factura"), c("general"), None, c("Factura"), c("factura")]);
-        assert_eq!(
-            r,
-            [
-                c("factura"),
-                c("general"),
-                None,
-                c("Factura · 2"),
-                c("factura · 3")
-            ]
-        );
+        let c = |s: &str, ms| (Some(s.to_owned()), ms);
+        let r = numerar(&[
+            c("factura", 5),
+            c("general", 1),
+            (None, 2),
+            c("Factura", 3),
+            c("factura", 5),
+        ]);
+        let r: Vec<_> = r.iter().map(|x| x.as_deref().unwrap_or("-")).collect();
+        assert_eq!(r, ["factura · 2", "general", "-", "Factura", "factura · 3"]);
     }
 
     #[test]

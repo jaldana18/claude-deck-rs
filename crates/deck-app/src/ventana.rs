@@ -18,6 +18,9 @@ impl Render for Deck {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.global::<Tema>();
         self.nombrar();
+        if self.desplazos.avanzar() {
+            window.request_animation_frame();
+        }
         let avance = self.avance_transicion(window, cx);
         let titulo = self.barra_titulo(avance, &t, window, cx);
         let cuerpo = match self.actual() {
@@ -84,7 +87,7 @@ impl Render for Deck {
                     .opacity(0.3 + 0.7 * avance)
                     .child(cuerpo),
             )
-            .child(self.barra_estado(&t))
+            .child(self.barra_estado(&t, cx))
             // Un clic fuera del menú solo lo cierra; no llega a lo que tapa.
             .when(self.menu.is_some(), |d| {
                 d.child(
@@ -107,6 +110,7 @@ impl Render for Deck {
                     .map(|a| deferred(a).with_priority(2)),
             )
             .children(self.menu_pestana(&t, cx))
+            .children(self.menu_umbral(&t, cx))
             .children(self.menu_mas_pestanas(self.sitio_pestanas(window).0, &t, cx))
             .children(
                 self.vista_capa(&t, cx)
@@ -531,7 +535,7 @@ impl Deck {
         )
     }
 
-    fn barra_estado(&self, t: &Tema) -> Div {
+    fn barra_estado(&self, t: &Tema, cx: &mut Context<Self>) -> Div {
         let atajo = |texto: &'static str, tecla: &'static str| {
             div()
                 .flex()
@@ -571,6 +575,7 @@ impl Deck {
             .child(atajo("Cambiar vista", "Ctrl E"))
             .child(atajo("Siguiente permiso", "Ctrl J"))
             .child(atajo("Terminal", "Ctrl Ñ"))
+            .child(self.ficha_version(t, cx))
     }
 }
 

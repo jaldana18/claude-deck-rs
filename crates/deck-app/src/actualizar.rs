@@ -10,11 +10,12 @@ use std::time::Duration;
 use gpui::{prelude::*, *};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 
 use crate::app::{Deck, Pestana};
 use crate::componentes::*;
-use crate::presentacion::plural;
-use crate::tema::Tema;
+use crate::presentacion::{fecha_completa, plural};
+use crate::tema::{Tema, fuente};
 use crate::ventana::franja_aviso;
 
 const CONSULTA: &str = "https://api.github.com/repos/jaldana18/claude-deck/releases/latest";
@@ -146,7 +147,113 @@ fn comprobar(datos: &[u8], n: &Novedad) -> io::Result<()> {
     Ok(())
 }
 
+/// La hora en que se enlazó este ejecutable, que va en su cabecera PE: una
+/// constante de compilación se quedaría vieja en las compilaciones parciales.
+fn compilada_ms() -> u64 {
+    // SAFETY: Windows deja mapeada la cabecera del ejecutable mientras corre, y
+    // en 0x3c está el desplazamiento de la firma PE.
+    let segundos = unsafe {
+        let base = GetModuleHandleW(std::ptr::null()) as *const u8;
+        let pe = base.add(0x3c).cast::<u32>().read_unaligned() as usize;
+        base.add(pe + 8).cast::<u32>().read_unaligned()
+    };
+    segundos as u64 * 1000
+}
+
+/// La pista de la versión se puede tocar: lleva el botón de buscar.
+struct PistaVersion(WeakEntity<Deck>);
+
+impl Render for PistaVersion {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *cx.global::<Tema>();
+        let pendiente = self
+            .0
+            .upgrade()
+            .and_then(|d| d.read(cx).version_pendiente());
+        let deck = self.0.clone();
+        div()
+            .w(px(230.))
+            .p(px(10.))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(t.borde_fuerte)
+            .bg(t.superficie)
+            .shadow_md()
+            .text_color(t.texto_2)
+            .font_family(fuente::INTERFAZ)
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.texto)
+                    .child(format!("Claude Deck {}", actual())),
+            )
+            .child(format!("Compilada el {}", fecha_completa(compilada_ms())))
+            .children(pendiente.as_ref().map(|v| {
+                div()
+                    .text_color(t.acento)
+                    .child(format!("Hay una versión nueva: {v}"))
+            }))
+            .child(
+                boton_secundario(
+                    "buscar-version",
+                    if pendiente.is_some() {
+                        "Ver la actualización"
+                    } else {
+                        "Buscar actualizaciones"
+                    },
+                    26.,
+                    &t,
+                )
+                .mt(px(4.))
+                .on_click(move |_, _, cx| {
+                    deck.update(cx, |d, cx| d.buscar_actualizacion(true, cx))
+                        .ok();
+                }),
+            )
+    }
+}
+
 impl Deck {
+    /// Sigue pendiente aunque se haya cerrado su franja.
+    fn version_pendiente(&self) -> Option<String> {
+        match &self.actualizacion {
+            Actualizacion::Disponible(n) | Actualizacion::Descargando(n) => Some(n.version.clone()),
+            Actualizacion::Nada => self.version_descartada.clone(),
+        }
+    }
+
+    pub fn ficha_version(&self, t: &Tema, cx: &mut Context<Self>) -> Stateful<Div> {
+        let pendiente = self.version_pendiente();
+        let (acento, texto) = (t.acento, t.texto);
+        let deck = cx.weak_entity();
+        div()
+            .id("version")
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .cursor_pointer()
+            .hover(move |s| s.text_color(texto))
+            .child(format!("v{}", actual()))
+            .children(pendiente.map(|v| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .text_color(acento)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(div().size(px(6.)).rounded_full().bg(acento))
+                    .child(format!("{v} disponible"))
+            }))
+            .hoverable_tooltip(move |_, cx| cx.new(|_| PistaVersion(deck.clone())).into())
+            .on_click(cx.listener(|d, _, _, cx| d.buscar_actualizacion(true, cx)))
+    }
+
     pub fn vigilar_versiones(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let mut espera = PRIMERA;
@@ -284,6 +391,14 @@ mod tests {
             { "name": archivo, "size": 3, "digest": "sha256:AB",
               "browser_download_url": format!("{DESCARGAS}{tag}/{archivo}") },
         ]})
+    }
+
+    #[test]
+    fn el_ejecutable_sabe_cuando_se_compilo() {
+        // 1 de enero de 2026.
+        let ms = compilada_ms();
+        assert!(ms > 1_767_225_600_000, "{ms}");
+        assert!(ms <= crate::app::ahora_ms() + 60_000, "{ms}");
     }
 
     #[test]

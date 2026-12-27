@@ -4,6 +4,7 @@
 use deck_core::{Actividad, Agente, Decision, PRINCIPAL};
 use gpui::{prelude::*, *};
 
+use crate::antiguos::antiguos;
 use crate::app::{Deck, Pestana, ahora_ms};
 use crate::chat::boton_permiso;
 use crate::componentes::*;
@@ -24,11 +25,13 @@ struct Resumen {
     contexto: Option<f64>,
     modelo: String,
     agentes: usize,
+    /// Terminados hace rato, se enseñen o no.
+    antiguos: usize,
     desde: Option<u64>,
 }
 
 impl Resumen {
-    fn de(i: usize, p: &Pestana) -> Resumen {
+    fn de(i: usize, p: &Pestana, horas: u64) -> Resumen {
         let (estado, nombre) = p.estado();
         let mut r = Resumen {
             i,
@@ -38,6 +41,7 @@ impl Resumen {
             contexto: None,
             modelo: "Claude".into(),
             agentes: 0,
+            antiguos: 0,
             desde: None,
         };
         if let Some(s) = &p.sesion {
@@ -48,6 +52,10 @@ impl Resumen {
                 r.modelo = pr::nombre_modelo(m);
             }
             r.agentes = a.agentes.iter().filter(|g| g.id != PRINCIPAL).count();
+            r.antiguos = antiguos(&a, ahora_ms(), horas).len();
+            if !p.ver_antiguos {
+                r.agentes -= r.antiguos;
+            }
             r.desde = pr::inicio_turno(&a).filter(|_| a.ocupado);
         }
         r
@@ -75,7 +83,7 @@ impl Deck {
             .pestanas
             .iter()
             .enumerate()
-            .map(|(i, p)| Resumen::de(i, p))
+            .map(|(i, p)| Resumen::de(i, p, self.horas_antiguos))
             .collect();
         if self.centro_por_proyecto {
             r.sort_by_key(|r| pr::plano(&carpeta(&self.pestanas[r.i])));
@@ -90,6 +98,9 @@ impl Deck {
         let atencion: Vec<_> = r.iter().filter(necesitan).collect();
         let trabajando: Vec<_> = r.iter().filter(trabajan).collect();
         let demas: Vec<_> = r.iter().filter(|r| !necesitan(r) && !trabajan(r)).collect();
+        let viendo = r
+            .iter()
+            .any(|r| r.antiguos > 0 && self.pestanas[r.i].ver_antiguos);
         let titulo = match atencion.len() {
             0 if self.pestanas.is_empty() => "No hay sesiones abiertas".to_owned(),
             0 => "Ninguna sesión te necesita".into(),
@@ -199,7 +210,18 @@ impl Deck {
                                 .mt(espacio::E3),
                         )
                         .children(demas.iter().map(|r| self.fila_sesion(r, t, cx)))
-                    }),
+                    })
+                    .children(self.aviso_antiguos(
+                        r.iter().map(|r| r.antiguos).sum(),
+                        viendo,
+                        t,
+                        cx,
+                        move |d| {
+                            for p in &mut d.pestanas {
+                                p.ver_antiguos = !viendo;
+                            }
+                        },
+                    )),
             )
             .child(self.lateral_centro(&r, t, cx))
     }
@@ -379,9 +401,14 @@ impl Deck {
         let filas: Vec<_> = a
             .as_ref()
             .map(|a| {
-                let mut v: Vec<&Agente> = a.agentes.iter().filter(|g| pr::vivo(g)).collect();
-                // Con el principal siempre arriba.
-                v.sort_by_key(|g| g.id != PRINCIPAL);
+                let fuera = self.agentes_fuera(p, a);
+                let mut v: Vec<&Agente> = a
+                    .agentes
+                    .iter()
+                    .filter(|g| pr::vivo(g) || (g.id != PRINCIPAL && !fuera.contains(&g.id)))
+                    .collect();
+                // El principal arriba y, si no caben todos, sobran terminados.
+                v.sort_by_key(|g| (g.id != PRINCIPAL, !pr::vivo(g)));
                 v.into_iter()
                     .take(AGENTES_POR_TARJETA)
                     .enumerate()

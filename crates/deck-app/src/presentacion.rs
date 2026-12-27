@@ -415,6 +415,12 @@ const MESES: [&str; 12] = [
 ];
 
 /// Hora local de un instante: `13:28`, con la fecha si no es de hoy.
+pub fn fecha_completa(ms: u64) -> String {
+    let (anio, mes, dia, h, m) = fecha_local(ms);
+    let mes = MESES[(mes as usize).clamp(1, 12) - 1];
+    format!("{dia} {mes} {anio}, {h}:{m:02}")
+}
+
 pub fn hora(ms: u64) -> String {
     let (anio, mes, dia, h, m) = fecha_local(ms);
     let hoy = fecha_local(crate::app::ahora_ms());
