@@ -106,6 +106,10 @@ async fn atender(flujo: TcpStream) -> io::Result<Option<EventoHook>> {
     // `Host` cierra la puerta al DNS rebinding.
     if metodo != "POST" || !propio || !local || largo > MAX_CUERPO {
         responder(&mut salida, "403 Forbidden").await?;
+        // Cerrar con datos sin leer hace que Windows corte la conexión y el
+        // cliente pierda la respuesta.
+        let mut resto = lector.take(largo.min(MAX_CUERPO));
+        futures_lite::io::copy(&mut resto, futures_lite::io::sink()).await?;
         return Ok(None);
     }
     if espera {
