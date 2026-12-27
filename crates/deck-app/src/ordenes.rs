@@ -1,0 +1,371 @@
+//! Todo lo que se puede pedir con una tecla. La paleta, la hoja de atajos y las
+//! combinaciones salen de la misma tabla.
+
+use gpui::*;
+
+use crate::app::{Capa, Deck, Vista};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Orden {
+    Paleta,
+    Sesiones,
+    Atajos,
+    NuevaPestana,
+    CerrarPestana,
+    ReabrirPestana,
+    RenombrarPestana,
+    PestanaSiguiente,
+    PestanaAnterior,
+    /// Posición en la barra, desde 0; la 8 es siempre la última.
+    Pestana(usize),
+    SoloChat,
+    SoloChatNuevas,
+    CambiarVista,
+    VistaFlujo,
+    VistaGlobal,
+    VistaDetalle,
+    SiguientePermiso,
+    BuscarEnChat,
+    IrAlFinal,
+    CopiarRespuesta,
+    EnfocarMensaje,
+    Detener,
+    Compactar,
+    Autocompactado,
+    Salud,
+    Tema,
+    Cerrar,
+}
+
+/// Lleva la orden en la propia acción para no declarar un tipo por atajo.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = deck, no_json)]
+pub struct Ejecutar(pub Orden);
+
+pub struct Entrada {
+    pub orden: Orden,
+    pub grupo: &'static str,
+    pub titulo: &'static str,
+    /// Combinaciones de GPUI; la primera es la que se enseña.
+    pub teclas: &'static [&'static str],
+}
+
+const fn e(
+    orden: Orden,
+    grupo: &'static str,
+    titulo: &'static str,
+    teclas: &'static [&'static str],
+) -> Entrada {
+    Entrada {
+        orden,
+        grupo,
+        titulo,
+        teclas,
+    }
+}
+
+const GENERAL: &str = "General";
+const PESTANAS: &str = "Pestañas";
+const VISTAS: &str = "Vistas";
+const CHAT: &str = "Conversación";
+
+pub const TABLA: &[Entrada] = &[
+    e(
+        Orden::Paleta,
+        GENERAL,
+        "Buscar o ejecutar",
+        &["ctrl-k", "ctrl-shift-p"],
+    ),
+    e(
+        Orden::Sesiones,
+        GENERAL,
+        "Todas las sesiones (historial)",
+        &["ctrl-shift-h", "ctrl-shift-f"],
+    ),
+    e(Orden::Atajos, GENERAL, "Hoja de atajos", &["ctrl-/", "f1"]),
+    e(
+        Orden::Tema,
+        GENERAL,
+        "Cambiar tema claro u oscuro",
+        &["ctrl-shift-l"],
+    ),
+    e(
+        Orden::Cerrar,
+        GENERAL,
+        "Cerrar lo que esté abierto encima",
+        &["escape"],
+    ),
+    e(
+        Orden::NuevaPestana,
+        PESTANAS,
+        "Abrir un proyecto",
+        &["ctrl-t"],
+    ),
+    e(
+        Orden::CerrarPestana,
+        PESTANAS,
+        "Cerrar la pestaña",
+        &["ctrl-w"],
+    ),
+    e(
+        Orden::ReabrirPestana,
+        PESTANAS,
+        "Reabrir la última pestaña cerrada",
+        &["ctrl-shift-t"],
+    ),
+    e(
+        Orden::RenombrarPestana,
+        PESTANAS,
+        "Renombrar la pestaña",
+        &["f2"],
+    ),
+    e(
+        Orden::PestanaSiguiente,
+        PESTANAS,
+        "Pestaña usada antes (mantén Ctrl para elegir)",
+        &["ctrl-tab"],
+    ),
+    e(
+        Orden::PestanaAnterior,
+        PESTANAS,
+        "Lo mismo, hacia atrás",
+        &["ctrl-shift-tab"],
+    ),
+    e(
+        Orden::Pestana(0),
+        PESTANAS,
+        "Ir a la pestaña 1",
+        &["ctrl-1"],
+    ),
+    e(
+        Orden::Pestana(1),
+        PESTANAS,
+        "Ir a la pestaña 2",
+        &["ctrl-2"],
+    ),
+    e(
+        Orden::Pestana(2),
+        PESTANAS,
+        "Ir a la pestaña 3",
+        &["ctrl-3"],
+    ),
+    e(
+        Orden::Pestana(3),
+        PESTANAS,
+        "Ir a la pestaña 4",
+        &["ctrl-4"],
+    ),
+    e(
+        Orden::Pestana(4),
+        PESTANAS,
+        "Ir a la pestaña 5",
+        &["ctrl-5"],
+    ),
+    e(
+        Orden::Pestana(5),
+        PESTANAS,
+        "Ir a la pestaña 6",
+        &["ctrl-6"],
+    ),
+    e(
+        Orden::Pestana(6),
+        PESTANAS,
+        "Ir a la pestaña 7",
+        &["ctrl-7"],
+    ),
+    e(
+        Orden::Pestana(7),
+        PESTANAS,
+        "Ir a la pestaña 8",
+        &["ctrl-8"],
+    ),
+    e(
+        Orden::Pestana(8),
+        PESTANAS,
+        "Ir a la última pestaña",
+        &["ctrl-9"],
+    ),
+    e(
+        Orden::SoloChat,
+        VISTAS,
+        "Solo chat, o volver a los agentes",
+        &["ctrl-shift-m"],
+    ),
+    e(
+        Orden::SoloChatNuevas,
+        VISTAS,
+        "Abrir las pestañas nuevas en Solo chat",
+        &[],
+    ),
+    e(Orden::CambiarVista, VISTAS, "Cambiar de vista", &["ctrl-e"]),
+    e(Orden::VistaFlujo, VISTAS, "Ver Flujo", &["alt-1"]),
+    e(Orden::VistaGlobal, VISTAS, "Ver Global", &["alt-2"]),
+    e(Orden::VistaDetalle, VISTAS, "Ver Detalle", &["alt-3"]),
+    e(
+        Orden::Salud,
+        VISTAS,
+        "Resumen de la sesión (Salud)",
+        &["ctrl-shift-s"],
+    ),
+    e(
+        Orden::SiguientePermiso,
+        CHAT,
+        "Ir al siguiente permiso pendiente",
+        &["ctrl-j"],
+    ),
+    e(
+        Orden::BuscarEnChat,
+        CHAT,
+        "Buscar en la conversación",
+        &["ctrl-f"],
+    ),
+    e(Orden::IrAlFinal, CHAT, "Ir al final", &["ctrl-end"]),
+    e(
+        Orden::CopiarRespuesta,
+        CHAT,
+        "Copiar la última respuesta",
+        &["ctrl-shift-c"],
+    ),
+    e(
+        Orden::EnfocarMensaje,
+        CHAT,
+        "Escribir un mensaje",
+        &["ctrl-l"],
+    ),
+    e(Orden::Detener, CHAT, "Detener el turno", &["ctrl-."]),
+    e(
+        Orden::Compactar,
+        CHAT,
+        "Compactar el contexto",
+        &["ctrl-shift-k"],
+    ),
+    e(
+        Orden::Autocompactado,
+        CHAT,
+        "Configurar el autocompactado",
+        &["ctrl-,"],
+    ),
+];
+
+/// Lo que maneja el campo de texto; solo se enseña en la hoja.
+pub const DEL_CAMPO: &[(&str, &str)] = &[
+    ("Enviar", "Enter"),
+    ("Salto de línea", "Mayús Enter"),
+    ("Mensajes anteriores, con el cursor al principio", "Arriba"),
+    ("Comandos de Claude Code", "/"),
+    ("Mencionar un archivo del proyecto", "@"),
+    ("Elegir la sugerencia", "Tab"),
+    ("Deshacer", "Ctrl Z"),
+];
+
+pub fn atajos() -> Vec<KeyBinding> {
+    TABLA
+        .iter()
+        .flat_map(|x| x.teclas.iter().map(|k| (k, x.orden)))
+        .map(|(k, o)| KeyBinding::new(k, Ejecutar(o), None))
+        .collect()
+}
+
+/// Reparto de la hoja de atajos en dos columnas parecidas de largo.
+pub fn segunda_columna(grupo: &str) -> bool {
+    grupo == VISTAS || grupo == CHAT
+}
+
+/// `ctrl-shift-m` como se lee en el teclado: `Ctrl Mayús M`.
+pub fn tecla_visible(t: &str) -> String {
+    t.split('-')
+        .map(|p| match p {
+            "ctrl" => "Ctrl".to_owned(),
+            "shift" => "Mayús".to_owned(),
+            "alt" => "Alt".to_owned(),
+            "escape" => "Esc".to_owned(),
+            "tab" => "Tab".to_owned(),
+            "end" => "Fin".to_owned(),
+            p => p.to_uppercase(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub fn tecla_de(o: Orden) -> Option<String> {
+    TABLA
+        .iter()
+        .find(|x| x.orden == o)
+        .and_then(|x| x.teclas.first())
+        .map(|t| tecla_visible(t))
+}
+
+impl Deck {
+    pub fn ejecutar(&mut self, o: Orden, window: &mut Window, cx: &mut Context<Self>) {
+        match o {
+            Orden::Paleta => self.alternar_capa(Capa::Paleta, window, cx),
+            Orden::Sesiones => self.alternar_capa(Capa::Sesiones, window, cx),
+            Orden::Atajos => self.alternar_capa(Capa::Atajos, window, cx),
+            Orden::Autocompactado => self.alternar_capa(Capa::Autocompactado, window, cx),
+            Orden::NuevaPestana => self.pedir_carpeta(window, cx),
+            Orden::CerrarPestana => self.cerrar_pestana(self.activa, window, cx),
+            Orden::ReabrirPestana => self.reabrir_pestana(window, cx),
+            Orden::RenombrarPestana => self.empezar_a_renombrar(self.activa, window, cx),
+            Orden::PestanaSiguiente => self.cambiar_por_uso(1, window, cx),
+            Orden::PestanaAnterior => self.cambiar_por_uso(-1, window, cx),
+            Orden::Pestana(n) => {
+                let ultima = self.pestanas.len().saturating_sub(1);
+                self.elegir_pestana(if n == 8 { ultima } else { n }, window, cx)
+            }
+            Orden::SoloChat => self.alternar_solo_chat(cx),
+            Orden::SoloChatNuevas => self.alternar_solo_chat_nuevas(cx),
+            Orden::CambiarVista => self.siguiente_vista(cx),
+            Orden::VistaFlujo => self.elegir_vista(Vista::Flujo, cx),
+            Orden::VistaGlobal => self.elegir_vista(Vista::Global, cx),
+            Orden::VistaDetalle => self.elegir_vista(Vista::Detalle, cx),
+            Orden::Salud => {
+                self.salir_de_solo_chat(cx);
+                self.salud = !self.salud;
+                cx.notify();
+            }
+            Orden::SiguientePermiso => self.siguiente_permiso(window, cx),
+            Orden::BuscarEnChat => self.abrir_busqueda(window, cx),
+            Orden::IrAlFinal => self.ir_al_final(cx),
+            Orden::CopiarRespuesta => self.copiar_respuesta(cx),
+            Orden::EnfocarMensaje => self.enfocar(window, cx),
+            Orden::Detener => {
+                if self.actual().is_some_and(|p| p.ocupada()) {
+                    self.detener(cx)
+                }
+            }
+            Orden::Compactar => {
+                if self
+                    .actual()
+                    .is_some_and(|p| p.puede_escribir() && !p.ocupada())
+                {
+                    self.compactar()
+                }
+            }
+            Orden::Tema => self.alternar_tema(cx),
+            Orden::Cerrar => self.escapar(window, cx),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+    use std::collections::HashSet;
+
+    #[test]
+    fn ninguna_combinacion_se_repite_ni_choca_con_el_campo() {
+        let nuestras: Vec<_> = TABLA.iter().flat_map(|x| x.teclas).collect();
+        let unicas: HashSet<_> = nuestras.iter().collect();
+        assert_eq!(unicas.len(), nuestras.len());
+        for t in &nuestras {
+            assert!(!crate::campo::TECLAS.contains(*t), "{t} es del campo");
+        }
+    }
+
+    #[test]
+    fn las_teclas_se_leen_en_espanol() {
+        assert_eq!(tecla_visible("ctrl-shift-m"), "Ctrl Mayús M");
+        assert_eq!(tecla_de(Orden::Paleta).unwrap(), "Ctrl K");
+    }
+}

@@ -1,14 +1,15 @@
 //! Filas del chat: mensajes, razonamiento, herramientas y agentes lanzados.
 
-use std::path::Path;
 use std::rc::Rc;
 
-use deck_core::{Actividad, Agente, Entrada, EstadoAgente, EstadoTarjeta, PRINCIPAL, Tarjeta};
+use deck_core::{Actividad, Agente, Entrada, EstadoAgente, PRINCIPAL, Tarjeta};
 use gpui::{prelude::*, *};
 
 use crate::app::{Deck, Pestana, ahora_ms};
+use crate::chat::ficha_adjunto;
 use crate::componentes::*;
 use crate::markdown;
+use crate::pestanas::carpeta;
 use crate::presentacion::{self as pr, Fila, Tipo};
 use crate::tema::{Estado, Tema, espacio, radio, texto};
 
@@ -57,52 +58,93 @@ impl Deck {
             _ => String::new(),
         };
         let hora = hora_de(&fila, &a);
+        let resaltada = p
+            .busqueda
+            .as_ref()
+            .is_some_and(|b| b.filas.get(b.actual) == Some(&i));
         match fila {
-            Fila::Usuario(n) => mensaje_propio(
-                pr::acortar(&pr::limpiar(&texto_de(n)), 8000),
-                hora,
-                i > 0,
-                &t,
-            )
-            .into_any_element(),
+            Fila::Usuario(n) => {
+                let adjuntos = match a.linea.get(n) {
+                    Some(Entrada::Usuario { adjuntos, .. }) => adjuntos.clone(),
+                    _ => Vec::new(),
+                };
+                let texto = texto_de(n);
+                let grupo = SharedString::from(format!("propio-{n}"));
+                let editar = texto.clone();
+                let acciones = div()
+                    .flex()
+                    .gap(espacio::E1)
+                    .invisible()
+                    .group_hover(grupo.clone(), |s| s.visible())
+                    .child(boton_copiar(
+                        format!("copiar-propio-{n}"),
+                        texto.clone(),
+                        false,
+                        &t,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .id(("editar", n))
+                            .h(px(22.))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .px(px(7.))
+                            .rounded(radio::CONTROL)
+                            .border_1()
+                            .border_color(t.borde)
+                            .bg(t.superficie)
+                            .cursor_pointer()
+                            .text_size(px(11.))
+                            .text_color(t.texto_2)
+                            .child(icono("ui/editar.svg", 11., t.texto_2))
+                            .child("Editar y reenviar")
+                            .tooltip(pista_de(
+                                "Lleva el texto al campo; se envía como un mensaje nuevo",
+                            ))
+                            .on_click(
+                                cx.listener(move |d, _, w, cx| d.editar_mensaje(&editar, w, cx)),
+                            ),
+                    );
+                mensaje_propio(
+                    pr::acortar(&pr::limpiar(&texto), 8000),
+                    &adjuntos,
+                    hora,
+                    i > 0,
+                    resaltada,
+                    acciones,
+                    &t,
+                )
+                .group(grupo)
+                .into_any_element()
+            }
             Fila::Texto(n) => {
                 let bloques =
                     p.md.entry(n)
                         .or_insert_with(|| Rc::new(markdown::interpretar(&texto_de(n))))
                         .clone();
                 let grupo = SharedString::from(format!("msj-{n}"));
+                let clave = format!("copiar-texto-{n}");
+                let hecho = se_copio(&clave, cx);
                 let contenido = div()
                     .relative()
                     .group(grupo.clone())
-                    .child(markdown::pintar(&format!("md-{n}"), &bloques, &t))
+                    .when(resaltada, |d| d.rounded(radio::CONTROL).bg(t.acento_suave))
+                    .child(markdown::pintar(&format!("md-{n}"), &bloques, &t, cx))
                     .child(
                         div()
                             .absolute()
                             .bottom(px(-14.))
                             .right_0()
-                            .invisible()
-                            .group_hover(grupo, |s| s.visible())
-                            .child(
-                                boton_icono(("copiar", n), "ui/copiar.svg", 13., "Copiar", &t)
-                                    .size(px(22.))
-                                    .border_1()
-                                    .border_color(t.borde)
-                                    .bg(t.superficie)
-                                    .on_click(cx.listener(move |d, _, _, cx| {
-                                        let s = d.actual().and_then(|p| p.sesion.clone());
-                                        if let Some(s) = s
-                                            && let Some(Entrada::Texto { texto, .. }) =
-                                                s.actividad().linea.get(n)
-                                        {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                texto.clone(),
-                                            ));
-                                        }
-                                    })),
-                            ),
+                            .when(!hecho, |d| {
+                                d.invisible().group_hover(grupo, |s| s.visible())
+                            })
+                            .child(boton_copiar(clave, texto_de(n), false, &t, cx)),
                     );
                 respuesta(abre, hora, contenido, &t).into_any_element()
             }
+            Fila::Fin(n) => fin_de_turno(n, &a, abre, &t, cx),
             Fila::Pensamiento(n) => {
                 let abierto = p.razonamientos.contains(&n);
                 let contenido = div()
@@ -167,35 +209,28 @@ impl Deck {
             )
             .into_any_element(),
             Fila::Fallo(n) => {
-                // El CLI usa `error_during_execution` tanto si falla como si se
-                // interrumpe, así que el texto no afirma cuál de las dos fue.
-                let (estado, texto) = match a.linea.get(n) {
-                    Some(Entrada::FinTurno { resumen, .. })
-                        if resumen.subtipo == "error_during_execution" =>
-                    {
-                        (
-                            Estado::EnCola,
-                            "El turno se cortó antes de terminar".to_owned(),
-                        )
-                    }
-                    Some(Entrada::FinTurno { resumen, .. }) => (
-                        Estado::Error,
-                        match resumen.subtipo.as_str() {
-                            "error_max_turns" => "El turno llegó al máximo de pasos".into(),
-                            "success" => "El turno terminó con un error".into(),
-                            s => format!("El turno terminó con un error: {s}"),
-                        },
-                    ),
+                let texto = match a.linea.get(n) {
+                    Some(Entrada::FinTurno { resumen, .. }) => match resumen.subtipo.as_str() {
+                        "error_max_turns" => "El turno llegó al máximo de pasos".into(),
+                        "success" | "error_during_execution" => {
+                            "El turno terminó con un error".into()
+                        }
+                        s => format!("El turno terminó con un error: {s}"),
+                    },
                     _ => return div().into_any_element(),
                 };
-                respuesta(abre, hora, aviso_turno(estado, texto, &t), &t).into_any_element()
+                respuesta(abre, hora, aviso_turno(Estado::Error, texto, &t), &t).into_any_element()
             }
             Fila::Agentes(ids) => {
                 let c = tarjeta_agentes(i, &ids, &a, &t, cx);
                 respuesta(abre, hora, c, &t).into_any_element()
             }
             Fila::Herramientas(ids) => {
-                let c = tarjeta_herramientas(i, &ids, p, &a, &t, cx);
+                let d: &Deck = self;
+                let Some(p) = d.actual() else {
+                    return div().into_any_element();
+                };
+                let c = d.tarjeta_herramientas(i, &ids, p, &a, &t, cx);
                 respuesta(abre, hora, c, &t).into_any_element()
             }
         }
@@ -222,7 +257,7 @@ impl Deck {
                             .text_size(px(texto::TITULO_1.0))
                             .line_height(px(texto::TITULO_1.1))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("¿Qué hacemos en {}?", p.titulo)),
+                            .child(format!("¿Qué hacemos en {}?", carpeta(p))),
                     )
                     .child(
                         div()
@@ -282,7 +317,7 @@ fn fila_final(p: &Pestana, a: &Actividad, abre: bool, t: &Tema, cx: &App) -> Any
     }
     let hora = abre.then(|| pr::hora(ahora_ms()));
     if let Some(s) = a.en_curso.get(PRINCIPAL).filter(|s| !s.trim().is_empty()) {
-        let md = markdown::pintar("en-curso", &markdown::interpretar(s), t);
+        let md = markdown::pintar("en-curso", &markdown::interpretar(s), t, cx);
         return respuesta(abre, hora, md, t).into_any_element();
     }
     let Some(g) = a.agente(PRINCIPAL) else {
@@ -331,15 +366,17 @@ fn fila_final(p: &Pestana, a: &Actividad, abre: bool, t: &Tema, cx: &App) -> Any
 
 fn hora_de(f: &Fila, a: &Actividad) -> Option<String> {
     let ms = match f {
-        Fila::Usuario(n) | Fila::Texto(n) | Fila::Pensamiento(n) | Fila::Fallo(n) => {
-            match a.linea.get(*n)? {
-                Entrada::Usuario { ms, .. }
-                | Entrada::Texto { ms, .. }
-                | Entrada::Pensamiento { ms, .. }
-                | Entrada::FinTurno { ms, .. } => *ms,
-                _ => return None,
-            }
-        }
+        Fila::Usuario(n)
+        | Fila::Texto(n)
+        | Fila::Pensamiento(n)
+        | Fila::Fin(n)
+        | Fila::Fallo(n) => match a.linea.get(*n)? {
+            Entrada::Usuario { ms, .. }
+            | Entrada::Texto { ms, .. }
+            | Entrada::Pensamiento { ms, .. }
+            | Entrada::FinTurno { ms, .. } => *ms,
+            _ => return None,
+        },
         Fila::Agentes(ids) => a.agente(ids.first()?)?.inicio_ms,
         Fila::Herramientas(ids) => a.tarjeta(ids.first()?)?.inicio_ms,
         Fila::Corte | Fila::Compactacion(_) => return None,
@@ -379,7 +416,15 @@ fn autor(nombre: &'static str, hora: Option<String>, t: &Tema) -> Div {
         .children(hora.map(|h| mono(h).text_size(px(texto::ATAJO.0)).text_color(t.texto_2)))
 }
 
-fn mensaje_propio(contenido: String, hora: Option<String>, separa: bool, t: &Tema) -> Div {
+fn mensaje_propio(
+    contenido: String,
+    adjuntos: &[String],
+    hora: Option<String>,
+    separa: bool,
+    resaltado: bool,
+    acciones: Div,
+    t: &Tema,
+) -> Div {
     div()
         .w_full()
         .px(espacio::E8)
@@ -398,7 +443,24 @@ fn mensaje_propio(contenido: String, hora: Option<String>, separa: bool, t: &Tem
                     .bg(t.borde),
             )
         })
-        .child(autor("Tú", hora, t))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(espacio::E4)
+                .child(acciones)
+                .child(autor("Tú", hora, t)),
+        )
+        .when(!adjuntos.is_empty(), |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(espacio::E2)
+                    .children(adjuntos.iter().map(|n| ficha_adjunto(n.clone(), t))),
+            )
+        })
         .child(
             div()
                 .max_w(relative(0.88))
@@ -407,7 +469,7 @@ fn mensaje_propio(contenido: String, hora: Option<String>, separa: bool, t: &Tem
                 .py(px(9.))
                 .rounded(radio::BLOQUE)
                 .border_1()
-                .border_color(t.borde)
+                .border_color(if resaltado { t.acento } else { t.borde })
                 .bg(t.hundido)
                 .text_size(px(14.))
                 .line_height(px(21.))
@@ -622,73 +684,60 @@ fn tarjeta_agentes(
 
 // ---------------------------------------------------------------- herramientas
 
-fn tarjeta_herramientas(
-    i: usize,
-    ids: &[String],
-    p: &Pestana,
-    a: &Actividad,
-    t: &Tema,
-    cx: &mut Context<Deck>,
-) -> Div {
-    let tarjetas: Vec<Option<&Tarjeta>> = ids.iter().map(|i| a.tarjeta(i)).collect();
-    // Manda lo que necesita atención; si no, cómo acabó la última.
-    let peor = tarjetas
-        .iter()
-        .flatten()
-        .map(|c| pr::estado_tarjeta(c.estado).0)
-        .min_by_key(|e| e.urgencia())
-        .unwrap_or(Estado::Terminado);
-    let borde = match peor {
-        Estado::Error => t.error,
-        Estado::EsperaPermiso => t.espera,
-        _ => t.borde,
-    };
-    let tipo_de = |id: &String| p.vistazos.get(id).map_or(Tipo::Otra, |v| v.tipo);
-    if let ([id], [c]) = (ids, tarjetas.as_slice()) {
-        return marco_tarjeta(borde, t).child(llamada(id, *c, tipo_de(id), &p.cwd, true, t, cx));
-    }
-
-    let clave = format!("grupo-{}", ids[0]);
-    let elegido = p.plegado.get(&clave).copied();
-    let abierto = elegido.unwrap_or(matches!(
-        peor,
-        Estado::Error | Estado::EsperaPermiso | Estado::Ejecutando
-    ));
-    // Abierto por el usuario se ve entero; abierto solo, lo último.
-    let desde = if elegido == Some(true) {
-        0
-    } else {
-        ids.len().saturating_sub(LLAMADAS_VISIBLES)
-    };
-    let mut tipos: Vec<(Tipo, usize)> = Vec::new();
-    for tipo in ids.iter().map(tipo_de) {
-        match tipos.iter_mut().find(|(x, _)| *x == tipo) {
-            Some((_, n)) => *n += 1,
-            None => tipos.push((tipo, 1)),
+impl Deck {
+    fn tarjeta_herramientas(
+        &self,
+        i: usize,
+        ids: &[String],
+        p: &Pestana,
+        a: &Actividad,
+        t: &Tema,
+        cx: &mut Context<Deck>,
+    ) -> Div {
+        let tarjetas: Vec<Option<&Tarjeta>> = ids.iter().map(|i| a.tarjeta(i)).collect();
+        let tipo_de = |id: &String| p.vistazos.get(id).map_or(Tipo::Otra, |v| v.tipo);
+        let ahora = ahora_ms();
+        if let ([id], [c]) = (ids, tarjetas.as_slice()) {
+            return match c {
+                Some(c) => self.tarjeta(p, c, false, ahora, t, cx),
+                None => olvidadas(&[(tipo_de(id), 1)], 1, t),
+            };
         }
-    }
-    let visibles = abierto.then(|| {
-        ids[desde..]
+        // Manda lo que necesita atención; si no, cómo acabó la última.
+        let peor = tarjetas
             .iter()
-            .zip(&tarjetas[desde..])
-            .enumerate()
-            .map(|(j, (id, c))| {
-                div()
-                    .border_t_1()
-                    .border_color(t.borde_suave)
-                    .child(llamada(
-                        id,
-                        *c,
-                        tipo_de(id),
-                        &p.cwd,
-                        desde + j + 1 == ids.len(),
-                        t,
-                        cx,
-                    ))
-            })
-            .collect::<Vec<_>>()
-    });
-    marco_tarjeta(borde, t)
+            .flatten()
+            .map(|c| pr::estado_tarjeta(c.estado).0)
+            .min_by_key(|e| e.urgencia())
+            .unwrap_or(Estado::Terminado);
+        let clave = format!("grupo-{}", ids[0]);
+        let elegido = p.plegado.get(&clave).copied();
+        let abierto = elegido.unwrap_or(matches!(
+            peor,
+            Estado::Error | Estado::EsperaPermiso | Estado::Ejecutando
+        ));
+        // Abierto por el usuario se ve entero; abierto solo, lo último.
+        let desde = if elegido == Some(true) {
+            0
+        } else {
+            ids.len().saturating_sub(LLAMADAS_VISIBLES)
+        };
+        let perdidas = contar(
+            ids[desde..]
+                .iter()
+                .zip(&tarjetas[desde..])
+                .filter(|(_, c)| c.is_none())
+                .map(|(id, _)| tipo_de(id)),
+        );
+        let n_perdidas = perdidas.iter().map(|(_, n)| n).sum::<usize>();
+        let cabecera = marco_tarjeta(
+            match peor {
+                Estado::Error => t.error,
+                Estado::EsperaPermiso => t.espera,
+                _ => t.borde,
+            },
+            t,
+        )
         .child(
             cabecera_tarjeta(("herramientas", i), t)
                 .child(simbolo(peor, 14., t, cx))
@@ -698,25 +747,7 @@ fn tarjeta_herramientas(
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(format!("{} llamadas", ids.len())),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .flex()
-                        .gap(espacio::E4)
-                        .children(tipos.into_iter().map(|(tipo, n)| {
-                            div()
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap(espacio::E1)
-                                .text_size(px(texto::META.0))
-                                .text_color(t.texto_2)
-                                .child(ficha(tipo, 18., t))
-                                .child(format!("{} {n}", tipo.nombre()))
-                        })),
-                )
+                .child(fichas_por_tipo(&contar(ids.iter().map(tipo_de)), t))
                 .when(abierto && desde > 0, |d| {
                     d.child(
                         div()
@@ -727,108 +758,118 @@ fn tarjeta_herramientas(
                     )
                 })
                 .child(icono(flecha(abierto), 10., t.texto_2))
-                .on_click(cx.listener(move |d, _, _, cx| {
-                    d.plegar(clave.clone(), !abierto, cx);
-                    if let Some(p) = d.actual_mut() {
-                        p.lista.remeasure_items(i..i + 1);
-                    }
-                })),
-        )
-        .children(visibles.into_iter().flatten())
+                .on_click(cx.listener(move |d, _, _, cx| d.plegar(clave.clone(), !abierto, cx))),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap(espacio::E2)
+            .child(cabecera)
+            .when(abierto, |d| {
+                d.child(
+                    div()
+                        .pl(espacio::E5)
+                        .flex()
+                        .flex_col()
+                        .gap(espacio::E2)
+                        .when(n_perdidas > 0, |d| {
+                            d.child(olvidadas(&perdidas, n_perdidas, t))
+                        })
+                        .children(
+                            tarjetas[desde..]
+                                .iter()
+                                .flatten()
+                                .map(|c| self.tarjeta(p, c, false, ahora, t, cx)),
+                        ),
+                )
+            })
+    }
 }
 
-/// Una llamada en una línea. `None` si ya salió de la memoria.
-fn llamada(
-    id: &str,
-    c: Option<&Tarjeta>,
-    tipo: Tipo,
-    cwd: &Path,
-    ultima: bool,
-    t: &Tema,
-    cx: &mut Context<Deck>,
-) -> Div {
-    let fila = div()
-        .h(px(34.))
+fn contar(tipos: impl Iterator<Item = Tipo>) -> Vec<(Tipo, usize)> {
+    let mut r: Vec<(Tipo, usize)> = Vec::new();
+    for tipo in tipos {
+        match r.iter_mut().find(|(x, _)| *x == tipo) {
+            Some((_, n)) => *n += 1,
+            None => r.push((tipo, 1)),
+        }
+    }
+    r
+}
+
+fn fichas_por_tipo(tipos: &[(Tipo, usize)], t: &Tema) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .flex()
+        .gap(espacio::E4)
+        .children(tipos.iter().map(|(tipo, n)| {
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(espacio::E1)
+                .text_size(px(texto::META.0))
+                .text_color(t.texto_2)
+                .child(ficha(*tipo, 18., t))
+                .child(format!("{} {n}", tipo.nombre()))
+        }))
+}
+
+/// Llamadas cuyo detalle ya salió de la memoria.
+fn olvidadas(tipos: &[(Tipo, usize)], n: usize, t: &Tema) -> Div {
+    marco_tarjeta(t.borde_suave, t).child(
+        div()
+            .h(px(34.))
+            .flex()
+            .items_center()
+            .gap(espacio::E4)
+            .px(espacio::E3)
+            .child(fichas_por_tipo(tipos, t))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(texto::META.0))
+                    .text_color(t.texto_2)
+                    .child(if n == 1 {
+                        "Ya no se guarda el detalle"
+                    } else {
+                        "Ya no se guardan los detalles"
+                    }),
+            ),
+    )
+}
+
+/// Cierre discreto del turno: cuánto tardó y la respuesta entera para copiar.
+fn fin_de_turno(n: usize, a: &Actividad, abre: bool, t: &Tema, cx: &App) -> AnyElement {
+    let Some(Entrada::FinTurno { resumen, .. }) = a.linea.get(n) else {
+        return div().into_any_element();
+    };
+    let mut nota = match resumen.duracion_ms {
+        Some(ms) => format!("Listo en {}", pr::duracion(ms)),
+        None => "Listo".into(),
+    };
+    if let Some(c) = resumen.costo_turno_usd.filter(|c| *c >= 0.005) {
+        nota += &format!(", {}", pr::costo(c));
+    }
+    let completa = pr::respuesta_desde(a, n);
+    let contenido = div()
         .flex()
         .items_center()
         .gap(espacio::E3)
-        .pl(espacio::E3)
-        .pr(espacio::E4)
-        .child(ficha(tipo, 22., t));
-    let Some(c) = c else {
-        return div().child(
-            fila.text_size(px(texto::META.0))
-                .text_color(t.texto_2)
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(tipo.nombre()))
-                .child(div().flex_1().child("ya no se guarda el detalle"))
-                .child(icono(Estado::Terminado.icono(), 14., t.reposo)),
-        );
-    };
-    let (e, _) = pr::estado_tarjeta(c.estado);
-    let (_, destino, objeto) = pr::resumir(c, cwd);
-    let fallo = c.estado == EstadoTarjeta::Fallida;
-    let hover = t.hover;
-    let es_mcp = tipo == Tipo::Mcp;
-    let abrir = id.to_owned();
-    let fila = fila
-        .id(SharedString::from(format!("llamada-chat-{id}")))
-        .rounded(radio::CELDA)
-        .when(es_mcp, |d| d.bg(t.mcp_suave))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
         .text_size(px(texto::META.0))
-        .map(|d| {
-            if es_mcp {
-                d.child(
-                    mono(destino)
-                        .flex_none()
-                        .text_color(t.mcp)
-                        .font_weight(FontWeight::SEMIBOLD),
-                )
-                .child("/")
-                .child(mono(objeto).flex_1().min_w_0().truncate())
-            } else {
-                d.child(
-                    div()
-                        .flex_none()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(c.herramienta.clone()),
-                )
-                .child(
-                    mono(objeto)
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(t.texto_2),
-                )
-            }
-        })
-        .child(
-            div()
-                .flex_none()
-                .max_w(px(200.))
-                .truncate()
-                .text_color(if e == Estado::Terminado {
-                    t.texto_2
-                } else {
-                    t.estado(e)
-                })
-                .child(pr::resultado_corto(c, ahora_ms())),
-        )
-        .child(simbolo(e, 14., t, cx))
-        .on_click(cx.listener(move |d, _, _, cx| {
-            d.plegar(abrir.clone(), true, cx);
-            d.ver_detalle(PRINCIPAL.into(), cx);
-        }));
-    let causa = fallo.then(|| pr::causa_fallo(c)).flatten();
-    div().child(fila).children(causa.map(|m| {
-        div()
-            .px(espacio::E5)
-            .py(espacio::E2)
-            .when(ultima, |d| d.rounded_b(radio::CELDA))
-            .bg(t.error_suave)
-            .text_size(px(texto::META.0))
-            .line_height(px(texto::META.1))
-            .child(div().truncate().child(m))
-    }))
+        .text_color(t.texto_2)
+        .child(icono(Estado::Terminado.icono(), 12., t.terminado))
+        .child(nota)
+        .when(!completa.is_empty(), |d| {
+            d.child(boton_copiar(
+                format!("respuesta-{n}"),
+                completa,
+                false,
+                t,
+                cx,
+            ))
+        });
+    respuesta(abre, None, contenido, t).into_any_element()
 }

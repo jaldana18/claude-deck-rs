@@ -5,8 +5,9 @@ use std::ops::Range;
 use gpui::{prelude::*, *};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
-use crate::componentes::icono;
+use crate::componentes::{boton_copiar, copiar, pista_de, se_copio};
 use crate::presentacion::limpiar;
+use crate::resaltado;
 use crate::tema::{Tema, codigo, fuente, texto};
 
 #[derive(Default, Clone, Debug, PartialEq)]
@@ -38,6 +39,7 @@ pub enum Bloque {
     Codigo {
         lenguaje: String,
         texto: String,
+        tramos: Vec<(Range<usize>, u32)>,
     },
     Tabla(Vec<Vec<Rico>>),
     Regla,
@@ -124,9 +126,11 @@ pub fn interpretar(md: &str) -> Vec<Bloque> {
                 TagEnd::BlockQuote(_) => citas = citas.saturating_sub(1),
                 TagEnd::CodeBlock => {
                     if let Some((lenguaje, c)) = en_codigo.take() {
+                        let texto = limpiar(c.trim_end());
                         r.push(Bloque::Codigo {
+                            tramos: resaltado::tramos(&lenguaje, &texto),
                             lenguaje,
-                            texto: limpiar(c.trim_end()),
+                            texto,
                         });
                     }
                 }
@@ -159,6 +163,11 @@ pub fn interpretar(md: &str) -> Vec<Bloque> {
     }
     cerrar!(0);
     r
+}
+
+enum Destino {
+    Web(String),
+    Copia(String),
 }
 
 impl Rico {
@@ -208,7 +217,8 @@ impl Rico {
             .collect()
     }
 
-    fn pintar(&self, id: ElementId, t: &Tema) -> AnyElement {
+    /// Los enlaces se abren y el código en línea se copia.
+    fn pintar(&self, id: SharedString, t: &Tema, cx: &App) -> AnyElement {
         let texto = StyledText::new(self.texto.clone())
             .with_highlights(self.tramos(t))
             .with_font_family_overrides(
@@ -217,26 +227,65 @@ impl Rico {
                     .filter(|(r, m)| *m == Marca::Codigo && !r.is_empty())
                     .map(|(r, _)| (r.clone(), fuente::CODIGO.into())),
             );
-        let (rangos, urls): (Vec<_>, Vec<_>) = self
+        let (rangos, destinos): (Vec<_>, Vec<_>) = self
             .marcas
             .iter()
+            .filter(|(r, _)| !r.is_empty())
             .filter_map(|(r, m)| match m {
                 Marca::Enlace(u) if u.starts_with("https://") || u.starts_with("http://") => {
-                    Some((r.clone(), u.clone()))
+                    Some((r.clone(), Destino::Web(u.clone())))
                 }
+                Marca::Codigo => Some((r.clone(), Destino::Copia(self.texto[r.clone()].into()))),
                 _ => None,
             })
             .unzip();
         if rangos.is_empty() {
             return texto.into_any_element();
         }
-        InteractiveText::new(id, texto)
-            .on_click(rangos, move |i, _, cx| cx.open_url(&urls[i]))
+        let hecho = se_copio(&id, cx);
+        let clave = id.clone();
+        let pistas: Vec<_> = rangos
+            .iter()
+            .cloned()
+            .zip(destinos.iter().map(|d| -> SharedString {
+                match d {
+                    Destino::Web(u) => u.clone().into(),
+                    Destino::Copia(_) => "Clic para copiar".into(),
+                }
+            }))
+            .collect();
+        div()
+            .relative()
+            .child(
+                InteractiveText::new(ElementId::Name(id), texto)
+                    .on_click(rangos, move |i, _, cx| match &destinos[i] {
+                        Destino::Web(u) => cx.open_url(u),
+                        Destino::Copia(s) => copiar(clave.clone(), s.clone(), cx),
+                    })
+                    .tooltip(move |i, w, cx| {
+                        let (_, p) = pistas.iter().find(|(r, _)| r.contains(&i))?;
+                        Some(pista_de(p.clone())(w, cx))
+                    }),
+            )
+            .when(hecho, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(-4.))
+                        .right_0()
+                        .px(px(8.))
+                        .rounded(px(5.))
+                        .bg(t.terminado_suave)
+                        .text_size(px(11.))
+                        .text_color(t.terminado)
+                        .child("Copiado"),
+                )
+            })
             .into_any_element()
     }
 }
 
-pub fn pintar(id: &str, bloques: &[Bloque], t: &Tema) -> Div {
+pub fn pintar(id: &str, bloques: &[Bloque], t: &Tema, cx: &App) -> Div {
     let mut caja = div()
         .flex()
         .flex_col()
@@ -246,7 +295,7 @@ pub fn pintar(id: &str, bloques: &[Bloque], t: &Tema) -> Div {
         .text_size(px(14.))
         .line_height(px(22.));
     for (i, b) in bloques.iter().enumerate() {
-        let id = |j: usize| ElementId::Name(format!("{id}-{i}-{j}").into());
+        let id = |j: usize| SharedString::from(format!("{id}-{i}-{j}"));
         caja = caja.child(match b {
             Bloque::Parrafo {
                 rico,
@@ -288,69 +337,63 @@ pub fn pintar(id: &str, bloques: &[Bloque], t: &Tema) -> Div {
                         .text_color(t.texto_2)
                         .child(v)
                 }))
-                .child(div().flex_1().min_w_0().child(rico.pintar(id(0), t)))
+                .child(div().flex_1().min_w_0().child(rico.pintar(id(0), t, cx)))
                 .into_any_element(),
-            Bloque::Codigo { lenguaje, texto: c } => {
-                let copia = c.clone();
-                div()
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(t.codigo_borde)
-                    .bg(t.codigo_fondo)
-                    .font_family(fuente::CODIGO)
-                    .text_size(px(12.))
-                    .line_height(px(19.))
-                    .text_color(rgb(codigo::TEXTO))
-                    .child(
-                        div()
-                            .h(px(28.))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .pl(px(12.))
-                            .pr(px(4.))
-                            .rounded_t(px(7.))
-                            .border_b_1()
-                            .border_color(t.codigo_borde)
-                            .bg(t.codigo_barra)
-                            .text_size(px(11.))
-                            .text_color(rgb(codigo::TEXTO_2))
-                            .child(if lenguaje.is_empty() {
-                                "texto".to_owned()
-                            } else {
-                                lenguaje.clone()
-                            })
-                            .child(
-                                div()
-                                    .id(id(1))
-                                    .h(px(20.))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(5.))
-                                    .px(px(8.))
-                                    .rounded(px(5.))
-                                    .cursor_pointer()
-                                    .font_family(fuente::INTERFAZ)
-                                    .hover(|s| s.text_color(rgb(codigo::TEXTO)))
-                                    .child(icono("ui/copiar.svg", 11., rgb(codigo::TEXTO_2)))
-                                    .child("Copiar")
-                                    .on_click(move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            copia.clone(),
-                                        ))
-                                    }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id(id(0))
-                            .overflow_x_scroll()
-                            .px(px(12.))
-                            .py(px(9.))
-                            .child(div().whitespace_nowrap().child(c.clone())),
-                    )
-                    .into_any_element()
-            }
+            Bloque::Codigo {
+                lenguaje,
+                texto: c,
+                tramos,
+            } => div()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(t.codigo_borde)
+                .bg(t.codigo_fondo)
+                .font_family(fuente::CODIGO)
+                .text_size(px(12.))
+                .line_height(px(19.))
+                .text_color(rgb(codigo::TEXTO))
+                .child(
+                    div()
+                        .h(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .pl(px(12.))
+                        .pr(px(4.))
+                        .rounded_t(px(7.))
+                        .border_b_1()
+                        .border_color(t.codigo_borde)
+                        .bg(t.codigo_barra)
+                        .text_size(px(11.))
+                        .text_color(rgb(codigo::TEXTO_2))
+                        .child(if lenguaje.is_empty() {
+                            "texto".to_owned()
+                        } else {
+                            lenguaje.clone()
+                        })
+                        .child(boton_copiar(id(1), c.clone(), true, t, cx)),
+                )
+                .child(
+                    div()
+                        .id(id(0))
+                        .overflow_x_scroll()
+                        .px(px(12.))
+                        .py(px(9.))
+                        .child(div().whitespace_nowrap().child(
+                            StyledText::new(c.clone()).with_highlights(tramos.iter().map(
+                                |(r, color)| {
+                                    (
+                                        r.clone(),
+                                        HighlightStyle {
+                                            color: Some(rgb(*color).into()),
+                                            ..Default::default()
+                                        },
+                                    )
+                                },
+                            )),
+                        )),
+                )
+                .into_any_element(),
             Bloque::Tabla(filas) => {
                 let mut d = div()
                     .flex()
@@ -377,7 +420,7 @@ pub fn pintar(id: &str, bloques: &[Bloque], t: &Tema) -> Div {
                                     .min_w_0()
                                     .px(px(10.))
                                     .py(px(5.))
-                                    .child(x.pintar(id(f * 100 + c), t))
+                                    .child(x.pintar(id(f * 100 + c), t, cx))
                             })),
                     );
                 }
@@ -405,7 +448,8 @@ mod tests {
             b[4],
             Bloque::Codigo {
                 lenguaje: "rs".into(),
-                texto: "x".into()
+                texto: "x".into(),
+                tramos: Vec::new(),
             }
         );
     }

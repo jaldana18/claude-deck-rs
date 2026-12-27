@@ -1,11 +1,12 @@
 //! Columna del chat: conversación, permisos pendientes y campo de texto.
 
 use claude_protocol::ModoPermisos;
-use deck_core::{Actividad, Decision, Permiso};
+use deck_core::{Actividad, Adjunto, Decision, Permiso, RespuestaPregunta};
 use gpui::{prelude::*, *};
 use serde_json::Value;
 
 use crate::app::{Deck, Menu, Pestana};
+use crate::campo::Campo;
 use crate::componentes::*;
 use crate::presentacion::{self as pr, Tipo};
 use crate::tema::{Estado, Tema, codigo};
@@ -50,10 +51,9 @@ impl Deck {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let titulo = a
-            .and_then(pr::titulo_sesion)
-            .unwrap_or_else(|| "Sesión nueva".into());
         let vacio = p.filas.is_empty() && a.is_some_and(|a| !a.ocupado);
+        let alejado = !vacio && !p.lista.is_following_tail();
+        let solo = p.solo_chat;
         div()
             .w(px(ancho))
             .flex_none()
@@ -67,7 +67,8 @@ impl Deck {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .px(px(24.))
+                    .pl(px(24.))
+                    .pr(px(14.))
                     .border_b_1()
                     .border_color(t.borde_suave)
                     .child(
@@ -78,42 +79,147 @@ impl Deck {
                             .text_size(px(16.))
                             .line_height(px(22.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(titulo),
+                            .child(p.titulo.clone()),
                     )
                     .children(a.map(|a| a.salud.turnos).filter(|n| *n > 0).map(|n| {
                         mono(pr::plural(n as usize, "turno", "turnos"))
                             .flex_none()
                             .text_size(px(12.))
                             .text_color(t.texto_2)
-                    })),
+                    }))
+                    .child(
+                        boton_icono(
+                            "buscar-chat",
+                            "ui/buscar.svg",
+                            14.,
+                            "Buscar en la conversación (Ctrl F)",
+                            t,
+                        )
+                        .on_click(cx.listener(|d, _, w, cx| d.abrir_busqueda(w, cx))),
+                    )
+                    .child(if solo {
+                        boton_secundario("solo-chat", "Ver agentes", 28., t)
+                            .text_size(px(12.))
+                            .tooltip(pista_de(
+                                "Vuelve a la vista con agentes y paneles (Ctrl Mayús M)",
+                            ))
+                            .on_click(cx.listener(|d, _, _, cx| d.alternar_solo_chat(cx)))
+                    } else {
+                        boton_icono(
+                            "solo-chat",
+                            "ui/ampliar.svg",
+                            14.,
+                            "Solo chat: oculta agentes y paneles (Ctrl Mayús M)",
+                            t,
+                        )
+                        .on_click(cx.listener(|d, _, _, cx| d.alternar_solo_chat(cx)))
+                    }),
             )
-            .child(div().flex_1().min_h_0().child(if vacio {
-                self.chat_vacio(p, t, cx).into_any_element()
-            } else {
-                list(
-                    p.lista.clone(),
-                    cx.processor(|d: &mut Deck, i: usize, _, cx| d.fila_chat(i, cx)),
-                )
-                .size_full()
-                .pt(px(16.))
-                .into_any_element()
-            }))
+            .children(self.barra_busqueda(p, t, cx).map(centrar))
             .child(
                 div()
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .px(px(16.))
-                    .pt(px(10.))
-                    .pb(px(14.))
-                    .children(self.aviso_sesion(p, t, cx))
-                    .children(a.and_then(|a| {
-                        let primero = a.permisos.first()?;
-                        Some(self.permiso(p, a, primero, a.permisos.len() - 1, t, cx))
-                    }))
-                    .child(self.compositor(p, a, t, window, cx)),
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(if vacio {
+                        div()
+                            .size_full()
+                            .flex()
+                            .justify_center()
+                            .child(self.chat_vacio(p, t, cx).max_w(px(LECTURA)))
+                            .into_any_element()
+                    } else {
+                        list(
+                            p.lista.clone(),
+                            cx.processor(|d: &mut Deck, i: usize, _, cx| {
+                                centrar(d.fila_chat(i, cx)).into_any_element()
+                            }),
+                        )
+                        .size_full()
+                        .pt(px(16.))
+                        .into_any_element()
+                    })
+                    .when(alejado, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom(px(10.))
+                                .left_0()
+                                .right_0()
+                                .flex()
+                                .justify_center()
+                                .child(
+                                    boton_secundario("al-final", "Ir al final", 28., t)
+                                        .text_size(px(12.))
+                                        .shadow_md()
+                                        .child(icono("ui/abajo.svg", 9., t.texto_2))
+                                        .tooltip(pista_de("Ctrl Fin"))
+                                        .on_click(cx.listener(|d, _, _, cx| d.ir_al_final(cx))),
+                                ),
+                        )
+                    }),
             )
+            .child(
+                centrar(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .px(px(16.))
+                        .pt(px(10.))
+                        .pb(px(14.))
+                        .children(self.aviso_sesion(p, t, cx))
+                        .children(self.aviso_respaldo(p, t, cx))
+                        .children(a.and_then(|a| {
+                            let primero = a.permisos.first()?;
+                            Some(self.permiso(p, a, primero, a.permisos.len() - 1, t, cx))
+                        }))
+                        .children(self.menu_sugerencias(p, t, cx))
+                        .child(self.compositor(p, a, ancho, t, window, cx)),
+                )
+                .flex_none(),
+            )
+    }
+
+    fn aviso_respaldo(&self, p: &Pestana, t: &Tema, cx: &mut Context<Self>) -> Option<Div> {
+        if !p.respaldo_pendiente() {
+            return None;
+        }
+        let ocupada = p.ocupada();
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .pl(px(12.))
+                .pr(px(6.))
+                .py(px(6.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(t.borde)
+                .bg(t.panel)
+                .text_size(px(12.))
+                .child(div().flex_1().min_w_0().child(match &p.respaldo {
+                    Some(m) => format!(
+                        "{} será el respaldo cuando la sesión se reinicie. La conversación se conserva.",
+                        p.nombre_de_modelo(m)
+                    ),
+                    None => "Se quitará el respaldo cuando la sesión se reinicie. La conversación se conserva."
+                        .into(),
+                }))
+                .child(
+                    boton_secundario("reiniciar", "Reiniciar ahora", 26., t)
+                        .text_size(px(12.))
+                        .when(ocupada, |d| {
+                            d.opacity(0.5)
+                                .cursor_default()
+                                .tooltip(pista_de("Espera a que termine el turno"))
+                        })
+                        .when(!ocupada, |d| {
+                            d.on_click(cx.listener(|d, _, _, cx| d.reiniciar(cx)))
+                        }),
+                ),
+        )
     }
 
     fn aviso_sesion(&self, p: &Pestana, t: &Tema, cx: &mut Context<Self>) -> Option<Div> {
@@ -206,7 +312,7 @@ impl Deck {
                 })
                 .child(div().flex_1())
         };
-        if s.herramienta == "AskUserQuestion"
+        if s.herramienta == pr::PREGUNTA
             && let Some(q) = s.entrada.get("questions").and_then(Value::as_array)
         {
             return caja
@@ -346,9 +452,6 @@ impl Deck {
         }))
     }
 
-    /// `AskUserQuestion` llega como un permiso y `Decision` no puede llevar
-    /// respuestas, así que se contestan en el motivo de la negativa, que el
-    /// modelo lee como texto.
     fn preguntas(
         &self,
         p: &Pestana,
@@ -359,48 +462,105 @@ impl Deck {
     ) -> Div {
         let texto = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
         let mut caja = div().flex().flex_col().gap(px(8.));
+        let mut respuestas = Vec::new();
         for (i, q) in preguntas.iter().enumerate() {
-            let elegida = p.respuestas.get(&(request_id.to_owned(), i));
+            let clave = (request_id.to_owned(), i);
+            let elegidas = p.respuestas.get(&clave).cloned().unwrap_or_default();
+            let otra = p.otras.get(&clave);
+            let varias = q.get("multiSelect").and_then(Value::as_bool) == Some(true);
+            let mut todas = elegidas.clone();
+            todas.extend(
+                otra.map(|c| c.read(cx).texto().trim().to_owned())
+                    .filter(|x| !x.is_empty()),
+            );
+            if !todas.is_empty() {
+                respuestas.push(RespuestaPregunta {
+                    pregunta: texto(q, "question"),
+                    respuestas: todas,
+                });
+            }
+            let para_otra = clave.clone();
             caja = caja
                 .child(
                     div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(texto(q, "question")),
+                        .flex()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(texto(q, "question")),
+                        )
+                        .when(varias, |d| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(12.))
+                                    .text_color(t.texto_2)
+                                    .child("Puedes elegir varias"),
+                            )
+                        }),
                 )
                 .child(
-                    div().flex().flex_wrap().gap(px(6.)).children(
-                        q.get("options")
-                            .and_then(Value::as_array)
-                            .into_iter()
-                            .flatten()
-                            .enumerate()
-                            .map(|(j, o)| {
-                                let etiqueta = texto(o, "label");
-                                let clave = (request_id.to_owned(), i);
-                                let valor = etiqueta.clone();
-                                let es = elegida == Some(&etiqueta);
-                                boton_secundario(("opcion", i * 100 + j), etiqueta, 28., t)
-                                    .when(es, |d| d.bg(t.acento_suave).border_color(t.acento))
-                                    .tooltip(pista_de(texto(o, "description")))
-                                    .on_click(cx.listener(move |d, _, _, cx| {
-                                        if let Some(p) = d.actual_mut() {
-                                            p.respuestas.insert(clave.clone(), valor.clone());
-                                        }
-                                        cx.notify();
-                                    }))
-                            }),
-                    ),
-                );
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(6.))
+                        .children(
+                            q.get("options")
+                                .and_then(Value::as_array)
+                                .into_iter()
+                                .flatten()
+                                .enumerate()
+                                .map(|(j, o)| {
+                                    let etiqueta = texto(o, "label");
+                                    let clave = clave.clone();
+                                    let valor = etiqueta.clone();
+                                    let es = elegidas.contains(&etiqueta);
+                                    boton_secundario(("opcion", i * 100 + j), etiqueta, 28., t)
+                                        .when(es, |d| d.bg(t.acento_suave).border_color(t.acento))
+                                        .tooltip(pista_de(texto(o, "description")))
+                                        .on_click(cx.listener(move |d, _, _, cx| {
+                                            if let Some(p) = d.actual_mut() {
+                                                let v =
+                                                    p.respuestas.entry(clave.clone()).or_default();
+                                                if let Some(k) = v.iter().position(|x| *x == valor)
+                                                {
+                                                    v.remove(k);
+                                                } else {
+                                                    if !varias {
+                                                        v.clear();
+                                                        p.otras.remove(&clave);
+                                                    }
+                                                    v.push(valor.clone());
+                                                }
+                                            }
+                                            cx.notify();
+                                        }))
+                                }),
+                        )
+                        .when(otra.is_none(), |d| {
+                            d.child(
+                                boton_secundario(("otra", i), "Otra respuesta…", 28., t)
+                                    .text_color(t.texto_2)
+                                    .on_click(cx.listener(move |d, _, w, cx| {
+                                        d.escribir_otra(para_otra.clone(), varias, w, cx)
+                                    })),
+                            )
+                        }),
+                )
+                .children(otra.map(|c| {
+                    div()
+                        .px(px(10.))
+                        .py(px(5.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(t.acento)
+                        .bg(t.superficie)
+                        .child(c.clone())
+                }));
         }
-        let respuestas: Option<Vec<String>> = preguntas
-            .iter()
-            .enumerate()
-            .map(|(i, q)| {
-                p.respuestas
-                    .get(&(request_id.to_owned(), i))
-                    .map(|r| format!("- {}: {r}", texto(q, "question")))
-            })
-            .collect();
+        let completas = respuestas.len() == preguntas.len();
         let omitir = request_id.to_owned();
         let id = request_id.to_owned();
         caja.child(
@@ -416,21 +576,37 @@ impl Deck {
                         },
                     )),
                 )
-                .child(match respuestas {
-                    Some(r) => boton_primario("responder", "Responder", 28., t).on_click(
-                        cx.listener(move |d, _, _, cx| {
-                            let motivo = Some(format!(
-                                "El usuario respondió a las preguntas:\n{}",
-                                r.join("\n")
-                            ));
-                            d.responder(id.clone(), Decision::Denegar { motivo }, cx)
+                .child(
+                    boton_primario("responder", "Responder", 28., t)
+                        .when(!completas, |d| d.opacity(0.5).cursor_default())
+                        .when(completas, |d| {
+                            d.on_click(cx.listener(move |d, _, w, cx| {
+                                let respuestas = respuestas.clone();
+                                d.responder(id.clone(), Decision::Responder { respuestas }, cx);
+                                d.enfocar(w, cx);
+                            }))
                         }),
-                    ),
-                    None => boton_primario("responder", "Responder", 28., t)
-                        .opacity(0.5)
-                        .cursor_default(),
-                }),
+                ),
         )
+    }
+
+    fn escribir_otra(
+        &mut self,
+        clave: (String, usize),
+        varias: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(p) = self.actual_mut() else { return };
+        if !varias {
+            p.respuestas.remove(&clave);
+        }
+        let c = cx.new(|cx| Campo::de_una_linea("Escribe tu respuesta", cx));
+        // El botón de responder depende de si hay texto.
+        cx.observe(&c, |_, _, cx| cx.notify()).detach();
+        window.focus(&c.focus_handle(cx), cx);
+        p.otras.insert(clave, c);
+        cx.notify();
     }
 
     // ------------------------------------------------------------ compositor
@@ -439,26 +615,16 @@ impl Deck {
         &self,
         p: &Pestana,
         a: Option<&Actividad>,
+        ancho: f32,
         t: &Tema,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let ocupado = a.is_some_and(|a| a.ocupado) && !p.parada;
-        let puede = p.puede_escribir() && !p.campo.read(cx).texto().trim().is_empty();
+        let puede = p.puede_enviar(cx);
         let id = p.id.clone();
         let foco = p.campo.focus_handle(cx);
-        // Con el modelo por defecto, el nombre real lo dice la sesión.
-        let modelo = p
-            .modelo
-            .as_ref()
-            .map(|m| {
-                p.modelos
-                    .iter()
-                    .find(|x| x.valor == *m)
-                    .map_or_else(|| pr::nombre_modelo(m), |x| x.nombre.clone())
-            })
-            .or_else(|| a?.salud.modelo.as_deref().map(pr::nombre_modelo))
-            .unwrap_or_else(|| "Modelo".into());
+        let modelo = self.modelo_vigente(p, a).unwrap_or_else(|| "Modelo".into());
         let auto_total = p.modo == ModoPermisos::BypassPermissions;
         let enfocado = foco.is_focused(window) && window.is_window_active();
 
@@ -484,6 +650,39 @@ impl Deck {
             .flex_col()
             .gap(px(8.))
             .on_mouse_down(MouseButton::Left, move |_, w, cx| w.focus(&foco, cx))
+            .drag_over::<ExternalPaths>({
+                let acento = t.acento;
+                move |s, _, _, _| s.border_color(acento)
+            })
+            .on_drop(cx.listener({
+                let id = p.id.clone();
+                move |d, r: &ExternalPaths, _, cx| {
+                    let a = r
+                        .paths()
+                        .iter()
+                        .map(|r| Adjunto::Archivo { ruta: r.clone() })
+                        .collect();
+                    d.adjuntar(&id, a, cx)
+                }
+            }))
+            .when(!p.adjuntos.is_empty(), |d| {
+                d.child(div().flex().flex_wrap().gap(px(6.)).children(
+                    p.adjuntos.iter().enumerate().map(|(i, a)| {
+                        ficha_adjunto(a.nombre(), t).pr(px(3.)).child(
+                            boton_icono(("quitar-adjunto", i), "ui/cerrar.svg", 7., "Quitar", t)
+                                .size(px(18.))
+                                .on_click(cx.listener(move |d, _, _, cx| {
+                                    if let Some(p) = d.actual_mut()
+                                        && i < p.adjuntos.len()
+                                    {
+                                        p.adjuntos.remove(i);
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+                ))
+            })
             .child(
                 div()
                     .flex()
@@ -514,6 +713,17 @@ impl Deck {
                     .gap(px(6.))
                     .ml(px(-3.))
                     .child(
+                        boton_icono(
+                            "adjuntar",
+                            "ui/clip.svg",
+                            15.,
+                            "Adjuntar archivos. También puedes pegarlos o arrastrarlos aquí",
+                            t,
+                        )
+                        .size(px(30.))
+                        .on_click(cx.listener(|d, _, _, cx| d.pedir_adjuntos(cx))),
+                    )
+                    .child(
                         div()
                             .relative()
                             .child(
@@ -526,6 +736,34 @@ impl Deck {
                             )
                             .when(self.menu == Some(Menu::Modelo), |d| {
                                 d.child(self.menu_modelos(p, t, cx))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .child(
+                                desplegable(
+                                    "respaldo",
+                                    match &p.respaldo {
+                                        Some(m) => format!("Resp. {}", p.nombre_de_modelo(m)),
+                                        None => "Respaldo".into(),
+                                    },
+                                    false,
+                                    t,
+                                )
+                                .when(p.respaldo.is_none(), |d| d.text_color(t.texto_2))
+                                .tooltip(pista_de(
+                                    "Modelo que responde si el principal está saturado",
+                                ))
+                                .on_click(cx.listener(
+                                    |d, _, _, cx| {
+                                        d.menu = Some(Menu::Respaldo);
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .when(self.menu == Some(Menu::Respaldo), |d| {
+                                d.child(self.menu_respaldo(p, a, t, cx))
                             }),
                     )
                     .child(
@@ -554,7 +792,7 @@ impl Deck {
                             .pr(px(6.))
                             .text_size(px(11.))
                             .text_color(t.texto_3)
-                            .when(!ocupado, |d| {
+                            .when(!ocupado && ancho > 700., |d| {
                                 d.child("Enter envía, Mayús Enter baja de línea")
                             }),
                     )
@@ -591,6 +829,21 @@ impl Deck {
             )
     }
 
+    /// Con el modelo por defecto, el nombre real lo dice la sesión.
+    fn modelo_vigente(&self, p: &Pestana, a: Option<&Actividad>) -> Option<String> {
+        let de_la_sesion = || {
+            let s = &a?.salud;
+            let m = s.modelo.as_deref().or(s.modelo_sesion.as_deref())?;
+            Some(pr::nombre_modelo(m))
+        };
+        let del_proyecto = || self.gestor.estado().prefs(&p.cwd).modelo;
+        p.modelo
+            .as_ref()
+            .map(|m| p.nombre_de_modelo(m))
+            .or_else(de_la_sesion)
+            .or_else(|| Some(p.nombre_de_modelo(&del_proyecto()?)))
+    }
+
     fn menu_modelos(&self, p: &Pestana, t: &Tema, cx: &mut Context<Self>) -> impl IntoElement {
         let actual = p.modelo.clone().unwrap_or_else(|| "default".into());
         let vacio = p.modelos.is_empty();
@@ -614,6 +867,48 @@ impl Deck {
                         .child("La lista llega cuando la sesión termina de arrancar."),
                 )
             })
+            .flotar()
+    }
+
+    fn menu_respaldo(
+        &self,
+        p: &Pestana,
+        a: Option<&Actividad>,
+        t: &Tema,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        // El CLI rechaza un respaldo igual al principal.
+        let principal = self.modelo_vigente(p, a).unwrap_or_default();
+        marco_menu("menu-respaldo", t)
+            .child(
+                opcion(
+                    "sin-respaldo",
+                    "Ninguno",
+                    "Si el modelo está saturado, el turno falla",
+                    p.respaldo.is_none(),
+                    t,
+                )
+                .on_click(cx.listener(|d, _, _, cx| d.elegir_respaldo(None, cx))),
+            )
+            .children(
+                p.modelos
+                    .iter()
+                    .filter(|m| m.valor != "default" && m.nombre != principal)
+                    .enumerate()
+                    .map(|(i, m)| {
+                        let valor = m.valor.clone();
+                        opcion(
+                            ("op-respaldo", i),
+                            &m.nombre,
+                            &m.descripcion,
+                            p.respaldo.as_ref() == Some(&m.valor),
+                            t,
+                        )
+                        .on_click(cx.listener(move |d, _, _, cx| {
+                            d.elegir_respaldo(Some(valor.clone()), cx)
+                        }))
+                    }),
+            )
             .flotar()
     }
 
@@ -654,7 +949,7 @@ impl Deck {
                     )
                     .child(div().text_color(t.texto_2).child(
                         "Claude ejecutará comandos y editará archivos sin pedirte permiso. \
-                         La pestaña seguirá así al reiniciar.",
+                         Al reiniciar la aplicación, la pestaña vuelve a preguntar.",
                     ))
                     .child(
                         div()
@@ -676,6 +971,34 @@ impl Deck {
             )
             .flotar()
     }
+}
+
+/// Ancho cómodo de lectura: solo se nota cuando el chat ocupa la ventana.
+const LECTURA: f32 = 800.;
+
+fn centrar(e: impl IntoElement) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .justify_center()
+        .child(div().w_full().max_w(px(LECTURA)).min_w_0().child(e))
+}
+
+pub fn ficha_adjunto(nombre: String, t: &Tema) -> Div {
+    div()
+        .h(px(24.))
+        .max_w(px(260.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(8.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(t.borde)
+        .bg(t.panel)
+        .text_size(px(12.))
+        .child(icono("ui/clip.svg", 12., t.texto_2))
+        .child(div().min_w_0().truncate().child(nombre))
 }
 
 fn al_responder(

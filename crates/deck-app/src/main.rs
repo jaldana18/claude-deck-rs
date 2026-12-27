@@ -10,15 +10,20 @@
 
 mod app;
 mod campo;
+mod capas;
 mod chat;
 mod componentes;
 mod conversacion;
 mod detalle;
+mod entrada;
 mod flujo;
 mod global;
 mod markdown;
+mod ordenes;
+mod pestanas;
 mod presentacion;
 mod recursos;
+mod resaltado;
 mod salud;
 mod tema;
 mod ventana;
@@ -51,7 +56,7 @@ fn iniciar(carpeta: Option<PathBuf>, cx: &mut App) -> Result<()> {
     recursos::cargar_fuentes(cx)?;
     cx.set_reduce_motion(!animaciones_de_windows());
     cx.bind_keys(campo::atajos());
-    cx.bind_keys(app::atajos());
+    cx.bind_keys(ordenes::atajos());
 
     let store = match std::env::var_os("DECK_DATOS") {
         Some(d) => Store::en(d)?,

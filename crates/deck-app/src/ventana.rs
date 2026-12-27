@@ -3,12 +3,9 @@
 
 use gpui::{prelude::*, *};
 
-use crate::app::{CHAT_MAX, CHAT_MIN, Deck, Pestana, Vista};
-use crate::app::{
-    CambiarVista, Escapar, NuevaPestana, PestanaAnterior, PestanaSiguiente, SiguientePermiso,
-};
+use crate::app::{CHAT_MAX, CHAT_MIN, Capa, Deck, Pestana, Vista};
 use crate::componentes::*;
-use crate::presentacion::plural;
+use crate::ordenes::Ejecutar;
 use crate::tema::{Estado, Tema, fuente};
 
 /// Lo que el chat no puede quitarle a la vista de agentes.
@@ -31,23 +28,20 @@ impl Render for Deck {
             .flex_col()
             // Con pestañas el foco es siempre del campo de texto: si la raíz lo
             // aceptara, cualquier clic se lo quitaría.
-            .when(self.pestanas.is_empty(), |d| d.track_focus(&self.foco))
+            .when(
+                self.pestanas.is_empty() && !self.capa_con_foco_propio(),
+                |d| d.track_focus(&self.foco),
+            )
             .bg(t.fondo)
             .text_color(t.texto)
             .font_family(fuente::INTERFAZ)
             .text_size(px(13.))
             .line_height(px(18.))
-            .on_action(cx.listener(|d, _: &CambiarVista, _, cx| d.siguiente_vista(cx)))
-            .on_action(cx.listener(|d, _: &SiguientePermiso, w, cx| d.siguiente_permiso(w, cx)))
-            .on_action(cx.listener(|d, _: &NuevaPestana, w, cx| d.pedir_carpeta(w, cx)))
-            .on_action(cx.listener(|d, _: &Escapar, _, cx| d.escapar(cx)))
-            .on_action(cx.listener(|d, _: &PestanaSiguiente, w, cx| {
-                let n = d.pestanas.len().max(1);
-                d.elegir_pestana((d.activa + 1) % n, w, cx)
-            }))
-            .on_action(cx.listener(|d, _: &PestanaAnterior, w, cx| {
-                let n = d.pestanas.len().max(1);
-                d.elegir_pestana((d.activa + n - 1) % n, w, cx)
+            .on_action(cx.listener(|d, e: &Ejecutar, w, cx| d.ejecutar(e.0, w, cx)))
+            .on_modifiers_changed(cx.listener(|d, e: &ModifiersChangedEvent, w, cx| {
+                if !e.control {
+                    d.soltar_ctrl(w, cx)
+                }
             }))
             .when(self.arrastrando, |d| {
                 d.cursor_col_resize()
@@ -94,6 +88,15 @@ impl Render for Deck {
                         ),
                 )
             })
+            .children(self.menu_pestana(&t, cx))
+            .children(
+                self.vista_capa(&t, cx)
+                    .map(|c| deferred(c).with_priority(3)),
+            )
+            .children(
+                self.vista_cambiador(&t, cx)
+                    .map(|c| deferred(c).with_priority(3)),
+            )
     }
 }
 
@@ -114,10 +117,6 @@ pub fn franja_aviso(t: &Tema, texto: impl Into<SharedString>) -> Div {
 
 impl Deck {
     fn barra_titulo(&self, t: &Tema, window: &Window, cx: &mut Context<Self>) -> Div {
-        let mut pestanas = div().flex().items_end().gap(px(2.)).min_w_0();
-        for (i, p) in self.pestanas.iter().enumerate() {
-            pestanas = pestanas.child(self.pestana(i, p, t, cx));
-        }
         let maximizada = window.is_maximized();
         let control = |id: &'static str, ruta: &'static str, area: WindowControlArea| {
             let cerrar = area == WindowControlArea::Close;
@@ -150,7 +149,7 @@ impl Deck {
                     .window_control_area(WindowControlArea::Drag)
                     .child(icono("ui/logo.svg", 18., t.acento)),
             )
-            .child(pestanas)
+            .child(self.barra_pestanas(t, cx))
             .child(
                 div().flex().items_center().px(px(4.)).child(
                     boton_icono("nueva", "ui/mas.svg", 12., "Abrir proyecto (Ctrl T)", t)
@@ -165,28 +164,72 @@ impl Deck {
                     .window_control_area(WindowControlArea::Drag),
             )
             .child(
-                div().flex().items_center().pr(px(10.)).child(
-                    boton_icono(
-                        "tema",
-                        if t.es_oscuro {
-                            "paneles/tema_claro.svg"
-                        } else {
-                            "paneles/tema_oscuro.svg"
-                        },
-                        15.,
-                        if t.es_oscuro {
-                            "Cambiar a tema claro"
-                        } else {
-                            "Cambiar a tema oscuro"
-                        },
-                        t,
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.))
+                    .pr(px(10.))
+                    .child(
+                        boton_icono(
+                            "tema",
+                            if t.es_oscuro {
+                                "paneles/tema_claro.svg"
+                            } else {
+                                "paneles/tema_oscuro.svg"
+                            },
+                            15.,
+                            if t.es_oscuro {
+                                "Cambiar a tema claro"
+                            } else {
+                                "Cambiar a tema oscuro"
+                            },
+                            t,
+                        )
+                        .size(px(28.))
+                        .border_1()
+                        .border_color(t.borde)
+                        .bg(t.fondo)
+                        .on_click(cx.listener(|d, _, _, cx| d.alternar_tema(cx))),
                     )
-                    .size(px(28.))
-                    .border_1()
-                    .border_color(t.borde)
-                    .bg(t.fondo)
-                    .on_click(cx.listener(|d, _, _, cx| d.alternar_tema(cx))),
-                ),
+                    .child(
+                        boton_icono(
+                            "sesiones",
+                            "ui/sesiones.svg",
+                            15.,
+                            "Todas las sesiones (Ctrl Mayús H)",
+                            t,
+                        )
+                        .size(px(28.))
+                        .border_1()
+                        .border_color(t.borde)
+                        .bg(t.fondo)
+                        .on_click(
+                            cx.listener(|d, _, w, cx| d.alternar_capa(Capa::Sesiones, w, cx)),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .id("paleta")
+                            .h(px(28.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(10.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(t.borde)
+                            .bg(t.fondo)
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t.hover))
+                            .text_color(t.texto_2)
+                            .child("Buscar o ejecutar")
+                            .child(mono("Ctrl K").text_size(px(11.)))
+                            .on_click(
+                                cx.listener(|d, _, w, cx| d.alternar_capa(Capa::Paleta, w, cx)),
+                            ),
+                    ),
             )
             .child(
                 div()
@@ -208,74 +251,6 @@ impl Deck {
                     ))
                     .child(control("cerrar", "ui/cerrar.svg", WindowControlArea::Close)),
             )
-    }
-
-    fn pestana(&self, i: usize, p: &Pestana, t: &Tema, cx: &mut Context<Self>) -> Stateful<Div> {
-        let activa = i == self.activa;
-        let (estado, nombre) = p.estado();
-        let permisos = p
-            .sesion
-            .as_ref()
-            .map_or(0, |s| s.actividad().permisos.len());
-        // El texto solo aparece cuando la pestaña te necesita.
-        let nota = match estado {
-            Estado::EsperaPermiso => Some((plural(permisos, "permiso", "permisos"), t.espera)),
-            Estado::Error => Some(("Error".to_owned(), t.error)),
-            _ => None,
-        };
-        let grupo = SharedString::from(format!("pestana-{i}"));
-        div()
-            .id(("pestana", i))
-            .group(grupo.clone())
-            .h(px(33.))
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .pl(px(12.))
-            .pr(px(6.))
-            .cursor_pointer()
-            .rounded_t(px(7.))
-            .border_1()
-            .border_b_0()
-            .border_color(transparent_black())
-            .text_color(if activa { t.texto } else { t.texto_2 })
-            // La activa se funde con el lienzo tapando el borde de la barra.
-            .when(activa, |d| {
-                d.border_color(t.borde)
-                    .bg(t.fondo)
-                    .mb(px(-1.))
-                    .font_weight(FontWeight::SEMIBOLD)
-            })
-            .child(simbolo(estado, 14., t, cx))
-            .child(div().min_w_0().truncate().child(p.titulo.clone()))
-            .children(nota.map(|(x, c)| {
-                div()
-                    .flex_none()
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c)
-                    .child(x)
-            }))
-            .child(
-                boton_icono(
-                    ("cerrar-pestana", i),
-                    "ui/cerrar.svg",
-                    8.,
-                    "Cerrar pestaña",
-                    t,
-                )
-                .size(px(18.))
-                .when(!activa, |d| {
-                    d.invisible().group_hover(grupo, |s| s.visible())
-                })
-                .on_click(cx.listener(move |d, _, w, cx| {
-                    cx.stop_propagation();
-                    d.cerrar_pestana(i, w, cx)
-                })),
-            )
-            .tooltip(pista_de(format!("{nombre} · {}", p.cwd.display())))
-            .on_click(cx.listener(move |d, _, w, cx| d.elegir_pestana(i, w, cx)))
     }
 
     fn sin_pestanas(&self, t: &Tema, cx: &mut Context<Self>) -> Div {
@@ -313,6 +288,13 @@ impl Deck {
         let a = actividad.as_deref();
 
         let ancho = f32::from(window.viewport_size().width);
+        if p.solo_chat {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(self.chat(p, a, ancho, t, window, cx));
+        }
         let panel = if self.salud { crate::salud::ANCHO } else { 0. };
         let chat = self
             .ancho_chat
@@ -434,6 +416,7 @@ impl Deck {
                 })
             }))
             .child(div().flex_1())
+            .child(atajo("Atajos", "Ctrl /"))
             .child(atajo("Cambiar vista", "Ctrl E"))
             .child(atajo("Siguiente permiso", "Ctrl J"))
     }

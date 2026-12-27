@@ -6,7 +6,7 @@ use std::path::Path;
 
 use deck_core::diff::LineaDiff;
 use deck_core::{
-    Actividad, Agente, Entrada, EstadoAgente, EstadoTarjeta, PRINCIPAL, Permiso, Tarjeta,
+    Actividad, Agente, Desenlace, Entrada, EstadoAgente, EstadoTarjeta, PRINCIPAL, Permiso, Tarjeta,
 };
 use serde_json::Value;
 
@@ -221,6 +221,9 @@ pub fn ruta_corta(ruta: &str, cwd: &Path) -> String {
     }
 }
 
+/// Llega como un permiso, pero es una pregunta al usuario.
+pub const PREGUNTA: &str = "AskUserQuestion";
+
 /// Destino (servidor, host, herramienta) y llamada exacta.
 pub fn destino_y_llamada(
     tipo: Tipo,
@@ -231,6 +234,13 @@ pub fn destino_y_llamada(
 ) -> (String, String) {
     if let Some(m) = mcp {
         return (m.servidor.clone(), m.herramienta.clone());
+    }
+    if herramienta == PREGUNTA {
+        let texto = entrada
+            .get("questions")
+            .and_then(|q| campo(q.get(0)?, &["question"]))
+            .unwrap_or("…");
+        return ("para ti".into(), limpiar(primera_linea(texto)));
     }
     match tipo {
         Tipo::Bash => (
@@ -272,6 +282,18 @@ pub fn destino_y_llamada(
             },
         ),
     }
+}
+
+/// Nombre y objeto para una tarjeta, sin repetir uno en el otro.
+pub fn nombre_y_objeto(t: &Tarjeta, llamada: &str) -> (String, String) {
+    if t.herramienta == PREGUNTA {
+        return ("Pregunta".into(), llamada.into());
+    }
+    let objeto = llamada
+        .strip_prefix(t.herramienta.as_str())
+        .unwrap_or(llamada)
+        .trim_start();
+    (t.herramienta.clone(), objeto.into())
 }
 
 pub fn resumir(t: &Tarjeta, cwd: &Path) -> (Tipo, String, String) {
@@ -343,20 +365,57 @@ pub fn estado_tarjeta(e: EstadoTarjeta) -> (Estado, &'static str) {
     }
 }
 
-/// Primera línea útil de lo que devolvió una llamada fallida.
-pub fn causa_fallo(t: &Tarjeta) -> Option<String> {
-    let s = limpiar(&texto_salida(t));
-    s.lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty() && !l.to_lowercase().starts_with("exit code "))
-        .map(|l| acortar(l, 200))
+/// Sin mayúsculas ni tildes, para buscar.
+pub fn plano(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            c => c,
+        })
+        .collect()
 }
+
+/// Todas las palabras de `q` (ya en `plano`) están en `s`.
+pub fn coincide(s: &str, q: &str) -> bool {
+    let s = plano(s);
+    q.split_whitespace().all(|p| s.contains(p))
+}
+
+pub fn porcentaje(f: f64) -> String {
+    format!("{:.0} %", f * 100.)
+}
+
+/// Lo reciente se cuenta hacia atrás; lo demás lleva su fecha.
+pub fn hace(ms: u64, ahora: u64) -> String {
+    let min = ahora.saturating_sub(ms) / 60_000;
+    match min {
+        0 => "ahora".into(),
+        1..60 => format!("hace {min} min"),
+        60..1440 => format!("hace {} h", min / 60),
+        1440..10_080 => format!("hace {}", plural((min / 1440) as usize, "día", "días")),
+        _ => {
+            let (anio, mes, dia, _, _) = fecha_local(ms);
+            let mes = MESES[(mes as usize).clamp(1, 12) - 1];
+            if anio == fecha_local(ahora).0 {
+                format!("{dia} {mes}")
+            } else {
+                format!("{dia} {mes} {anio}")
+            }
+        }
+    }
+}
+
+const MESES: [&str; 12] = [
+    "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
+];
 
 /// Hora local de un instante: `13:28`, con la fecha si no es de hoy.
 pub fn hora(ms: u64) -> String {
-    const MESES: [&str; 12] = [
-        "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
-    ];
     let (anio, mes, dia, h, m) = fecha_local(ms);
     let hoy = fecha_local(crate::app::ahora_ms());
     if (anio, mes, dia) == (hoy.0, hoy.1, hoy.2) {
@@ -455,6 +514,7 @@ pub fn frase(t: &Tarjeta, cwd: &Path) -> String {
         (_, "Edit" | "MultiEdit" | "NotebookEdit") => ("editar", "Edita", ruta),
         (_, "Write") => ("escribir", "Escribe", ruta),
         (_, "Glob" | "Grep" | "LS") => ("buscar", "Busca", corta),
+        (_, PREGUNTA) => ("preguntarte", "Te pregunta", corta),
         (_, "TodoWrite") => ("actualizar", "Actualiza", "el plan".into()),
         _ => ("usar", "Usa", corta),
     };
@@ -713,7 +773,8 @@ pub enum Fila {
     Compactacion(usize),
     /// El usuario detuvo el turno.
     Corte,
-    /// Solo los turnos que no terminaron bien.
+    /// Turno terminado con éxito.
+    Fin(usize),
     Fallo(usize),
     Agentes(Vec<String>),
     Herramientas(Vec<String>),
@@ -736,11 +797,12 @@ pub fn filas(a: &Actividad, vistas: &HashMap<String, Vista>) -> Vec<Fila> {
                 r.push(Fila::Pensamiento(i))
             }
             Entrada::Compactacion { .. } => r.push(Fila::Compactacion(i)),
-            Entrada::FinTurno { resumen, .. }
-                if !resumen.exito && r.last() != Some(&Fila::Corte) =>
-            {
-                r.push(Fila::Fallo(i))
-            }
+            Entrada::FinTurno { resumen, .. } => match resumen.desenlace {
+                Desenlace::Completado => r.push(Fila::Fin(i)),
+                _ if r.last() == Some(&Fila::Corte) => {}
+                Desenlace::Interrumpido => r.push(Fila::Corte),
+                Desenlace::Error => r.push(Fila::Fallo(i)),
+            },
             Entrada::Tarjeta { id } => {
                 let dueno = a
                     .tarjeta(id)
@@ -774,6 +836,30 @@ pub fn es_corte(texto: &str) -> bool {
     texto
         .trim_start()
         .starts_with("[Request interrupted by user")
+}
+
+/// Lo escribió el usuario: ni aviso del CLI ni salida de un comando.
+pub fn es_mensaje(texto: &str) -> bool {
+    !es_corte(texto) && !texto.trim_start().starts_with('<')
+}
+
+/// Texto de la respuesta que termina en la entrada `hasta` (sin incluirla).
+pub fn respuesta_desde(a: &Actividad, hasta: usize) -> String {
+    let mut partes: Vec<&str> = a.linea[..hasta.min(a.linea.len())]
+        .iter()
+        .rev()
+        .take_while(|e| !matches!(e, Entrada::Usuario { .. }))
+        .filter_map(|e| match e {
+            Entrada::Texto { agente, texto, .. }
+                if agente == PRINCIPAL && !texto.trim().is_empty() && !es_relleno(texto) =>
+            {
+                Some(texto.trim())
+            }
+            _ => None,
+        })
+        .collect();
+    partes.reverse();
+    partes.join("\n\n")
 }
 
 pub fn titulo_sesion(a: &Actividad) -> Option<String> {

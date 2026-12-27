@@ -304,12 +304,12 @@ impl Deck {
     }
 
     /// Tarjeta de herramienta: plegada cuando termina bien, abierta sola si
-    /// falla o sigue en curso.
-    fn tarjeta(
+    /// falla o si `destacada` (la última del agente).
+    pub fn tarjeta(
         &self,
         p: &Pestana,
         c: &Tarjeta,
-        ultima: bool,
+        destacada: bool,
         ahora: u64,
         t: &Tema,
         cx: &mut Context<Self>,
@@ -321,7 +321,7 @@ impl Deck {
             .plegado
             .get(&c.id)
             .copied()
-            .unwrap_or(ultima || en_curso || e == Estado::Error);
+            .unwrap_or(destacada || e == Estado::Error);
         let diff = abierta.then(|| pr::lineas_diff(c)).flatten();
         let id = c.id.clone();
         let tiempo = if en_curso {
@@ -330,13 +330,15 @@ impl Deck {
             pr::duracion(c.duracion_ms(ahora))
         };
         let es_mcp = tipo == Tipo::Mcp;
+        let grupo = SharedString::from(format!("tarjeta-{}", c.id));
         let cabecera = div()
-            .id(SharedString::from(format!("tarjeta-{}", c.id)))
+            .id(grupo.clone())
+            .group(grupo.clone())
             .h(px(if es_mcp { 36. } else { 34. }))
             .flex()
             .items_center()
             .gap(px(8.))
-            .pl(px(if es_mcp { 6. } else { 12. }))
+            .pl(px(6.))
             .pr(px(10.))
             .rounded_t(px(7.))
             .when(!abierta, |d| d.rounded_b(px(7.)))
@@ -363,20 +365,35 @@ impl Deck {
                             .child(div().min_w_0().truncate().child(llamada)),
                     )
                 } else {
-                    d.child(
-                        div()
-                            .flex_none()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(c.herramienta.clone()),
-                    )
-                    .child(
-                        mono(llamada)
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(t.texto_2),
-                    )
+                    let (nombre, objeto) = pr::nombre_y_objeto(c, &llamada);
+                    d.child(ficha(tipo, 22., t))
+                        .child(
+                            div()
+                                .flex_none()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(nombre),
+                        )
+                        .child(
+                            mono(objeto)
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(t.texto_2),
+                        )
                 }
+            })
+            .when(tipo == Tipo::Bash, |d| {
+                d.child(
+                    boton_copiar(
+                        format!("copiar-cmd-{}", c.id),
+                        pr::texto_entrada(c),
+                        false,
+                        t,
+                        cx,
+                    )
+                    .invisible()
+                    .group_hover(grupo, |s| s.visible()),
+                )
             })
             .children(diff.as_ref().map(|l| {
                 let (mas, menos) = pr::conteo(l);
@@ -456,7 +473,7 @@ impl Deck {
                     ),
             );
             if e != Estado::Error && !salida.is_empty() {
-                caja = caja.child(salida_oscura(c, &salida, !puede_ver_archivo(c), t));
+                caja = caja.child(salida_oscura(c, &salida, !puede_ver_archivo(c), t, cx));
             }
             if puede_ver_archivo(c) {
                 caja = caja.child(self.pie_archivo(c, 0, t, cx));
@@ -470,7 +487,9 @@ impl Deck {
             let comando = pr::texto_entrada(c);
             // La cabecera solo enseña la primera línea del comando.
             if comando.lines().count() > 1 {
-                caja = caja.child(
+                caja = caja.child(copiable(
+                    format!("copiar-entrada-{}", c.id),
+                    comando.clone(),
                     bloque_texto(
                         SharedString::from(format!("cmd-{}", c.id)),
                         comando,
@@ -481,15 +500,17 @@ impl Deck {
                     .rounded(px(0.))
                     .border_b_1()
                     .border_color(t.codigo_borde),
-                );
+                    t,
+                    cx,
+                ));
             }
             if e != Estado::Error {
-                caja = caja.child(salida_oscura(c, &texto, true, t));
+                caja = caja.child(salida_oscura(c, &texto, true, t, cx));
             }
         }
         if e == Estado::Error {
             if salida.lines().count() > 1 {
-                caja = caja.child(salida_oscura(c, &salida, false, t));
+                caja = caja.child(salida_oscura(c, &salida, false, t, cx));
             }
             caja = caja.child(
                 div()
@@ -612,8 +633,8 @@ impl Deck {
     }
 }
 
-fn salida_oscura(c: &Tarjeta, texto: &str, ultima: bool, t: &Tema) -> Stateful<Div> {
-    bloque_texto(
+fn salida_oscura(c: &Tarjeta, texto: &str, ultima: bool, t: &Tema, cx: &App) -> Div {
+    let bloque = bloque_texto(
         SharedString::from(format!("salida-{}", c.id)),
         texto.to_owned(),
         false,
@@ -622,5 +643,28 @@ fn salida_oscura(c: &Tarjeta, texto: &str, ultima: bool, t: &Tema) -> Stateful<D
     .max_h(px(220.))
     .rounded(px(0.))
     .when(ultima, |d| d.rounded_b(px(7.)))
-    .text_color(rgb(codigo::TEXTO))
+    .text_color(rgb(codigo::TEXTO));
+    copiable(
+        format!("copiar-salida-{}", c.id),
+        texto.to_owned(),
+        bloque,
+        t,
+        cx,
+    )
+}
+
+/// Bloque con «Copiar» en la esquina al pasar el ratón.
+fn copiable(clave: String, texto: String, bloque: impl IntoElement, t: &Tema, cx: &App) -> Div {
+    let grupo = SharedString::from(format!("g-{clave}"));
+    let hecho = se_copio(&clave, cx);
+    div().relative().group(grupo.clone()).child(bloque).child(
+        div()
+            .absolute()
+            .top(px(5.))
+            .right(px(8.))
+            .when(!hecho, |d| {
+                d.invisible().group_hover(grupo, |s| s.visible())
+            })
+            .child(boton_copiar(clave, texto, true, t, cx)),
+    )
 }

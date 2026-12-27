@@ -6,6 +6,7 @@
 
 use std::ops::Range;
 
+use deck_core::Adjunto;
 use gpui::{prelude::*, *};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -40,8 +41,42 @@ actions!(
         Deshacer,
         SaltoDeLinea,
         Aceptar,
+        Completar,
     ]
 );
+
+/// Combinaciones del campo: los atajos de la ventana no pueden repetirlas.
+#[cfg(test)]
+pub const TECLAS: &[&str] = &[
+    "backspace",
+    "shift-backspace",
+    "delete",
+    "ctrl-backspace",
+    "left",
+    "right",
+    "up",
+    "down",
+    "ctrl-left",
+    "ctrl-right",
+    "shift-left",
+    "shift-right",
+    "shift-up",
+    "shift-down",
+    "ctrl-shift-left",
+    "ctrl-shift-right",
+    "shift-home",
+    "shift-end",
+    "ctrl-a",
+    "home",
+    "end",
+    "ctrl-v",
+    "ctrl-x",
+    "ctrl-c",
+    "ctrl-z",
+    "shift-enter",
+    "enter",
+    "tab",
+];
 
 pub fn atajos() -> Vec<KeyBinding> {
     let c = Some("Campo");
@@ -73,10 +108,19 @@ pub fn atajos() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-z", Deshacer, c),
         KeyBinding::new("shift-enter", SaltoDeLinea, c),
         KeyBinding::new("enter", Aceptar, c),
+        KeyBinding::new("tab", Completar, c),
     ]
 }
 
 pub enum EventoCampo {
+    /// Flecha con una lista abierta.
+    Mover(i32),
+    /// Tab o Enter con una lista abierta.
+    Elegir,
+    /// Flecha en el borde del texto: -1 más antiguo, 1 más nuevo.
+    Historial(i32),
+    /// Se pegó una imagen o archivos.
+    Adjuntar(Vec<Adjunto>),
     Enviar,
     Cambio,
 }
@@ -94,11 +138,34 @@ pub struct Campo {
     arrastrando: bool,
     historial: Vec<(String, usize)>,
     scroll: ScrollHandle,
+    una_linea: bool,
+    con_lista: bool,
+    recorriendo: bool,
 }
 
 const ALTO_LINEA: f32 = 21.;
 const LINEAS_MAX: f32 = 8.;
 const DESHACER_MAX: usize = 200;
+
+fn adjuntos_de(c: ClipboardItem) -> Vec<Adjunto> {
+    c.into_entries()
+        .flat_map(|e| match e {
+            ClipboardEntry::Image(i) => {
+                vec![Adjunto::imagen(
+                    "Imagen pegada",
+                    i.format.mime_type(),
+                    &i.bytes,
+                )]
+            }
+            ClipboardEntry::ExternalPaths(r) => r
+                .paths()
+                .iter()
+                .map(|r| Adjunto::Archivo { ruta: r.clone() })
+                .collect(),
+            ClipboardEntry::String(_) => Vec::new(),
+        })
+        .collect()
+}
 
 impl EventEmitter<EventoCampo> for Campo {}
 
@@ -122,7 +189,63 @@ impl Campo {
             arrastrando: false,
             historial: Vec::new(),
             scroll: ScrollHandle::new(),
+            una_linea: false,
+            con_lista: false,
+            recorriendo: false,
         }
+    }
+
+    /// Para buscar y renombrar: sin saltos de línea.
+    pub fn de_una_linea(marcador: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        Campo {
+            una_linea: true,
+            ..Campo::nuevo(marcador, cx)
+        }
+    }
+
+    /// Con una lista abierta, las flechas, Tab y Enter son de la lista.
+    pub fn con_lista(&mut self, lista: bool) {
+        self.con_lista = lista;
+    }
+
+    /// Deja `texto` como si viniera del historial: las flechas lo siguen
+    /// recorriendo hasta que el usuario lo edite.
+    pub fn poner_del_historial(&mut self, texto: &str, cx: &mut Context<Self>) {
+        self.poner(texto, cx);
+        self.recorriendo = true;
+    }
+
+    pub fn seleccionar_todo(&mut self, cx: &mut Context<Self>) {
+        self.invertida = false;
+        self.seleccion = 0..self.texto.len();
+        cx.notify();
+    }
+
+    /// Texto hasta el cursor.
+    pub fn antes_del_cursor(&self) -> &str {
+        &self.texto[..self.cursor()]
+    }
+
+    /// Cambia lo que hay entre `desde` y el cursor.
+    pub fn completar(&mut self, desde: usize, nuevo: &str, cx: &mut Context<Self>) {
+        let r = desde.min(self.cursor())..self.cursor();
+        self.reemplazar(r, nuevo, cx);
+    }
+
+    fn flecha(&mut self, sentido: i32, cx: &mut Context<Self>) {
+        if self.con_lista {
+            return cx.emit(EventoCampo::Mover(sentido));
+        }
+        let al_borde = if sentido < 0 {
+            self.cursor() == 0
+        } else {
+            self.cursor() == self.texto.len()
+        };
+        if self.recorriendo || (sentido < 0 && al_borde) {
+            return cx.emit(EventoCampo::Historial(sentido));
+        }
+        let a = self.vertical(sentido as f32);
+        self.mover(a, cx);
     }
 
     pub fn texto(&self) -> &str {
@@ -137,6 +260,7 @@ impl Campo {
     }
 
     pub fn tomar(&mut self, cx: &mut Context<Self>) -> String {
+        self.recorriendo = false;
         self.seleccion = 0..0;
         self.invertida = false;
         self.marcado = None;
@@ -249,6 +373,7 @@ impl Campo {
     }
 
     fn reemplazar(&mut self, r: Range<usize>, nuevo: &str, cx: &mut Context<Self>) {
+        self.recorriendo = false;
         self.historial.push((self.texto.clone(), self.cursor()));
         if self.historial.len() > DESHACER_MAX {
             self.historial.remove(0);
@@ -426,6 +551,7 @@ impl Render for Campo {
         let entidad = cx.entity();
         let foco = self.foco.clone();
         let (seleccion, cursor) = (self.seleccion.clone(), self.cursor());
+        let horizontal = self.una_linea.then(|| self.scroll.clone());
         let trazo = canvas(
             |_, _, _| {},
             move |caja, _, window, cx| {
@@ -456,6 +582,21 @@ impl Render for Campo {
                 if foco.is_focused(window)
                     && let Some(p) = en(cursor)
                 {
+                    if let Some(s) = &horizontal {
+                        let v = s.bounds();
+                        let falta = if p.x > v.right() - px(2.) {
+                            v.right() - px(2.) - p.x
+                        } else if p.x < v.left() {
+                            v.left() - p.x
+                        } else {
+                            px(0.)
+                        };
+                        if falta != px(0.) {
+                            let o = s.offset();
+                            s.set_offset(point((o.x + falta).min(px(0.)), o.y));
+                            window.refresh();
+                        }
+                    }
                     window.paint_quad(fill(
                         Bounds::new(point(p.x, p.y + px(2.)), size(px(1.5), alto - px(4.))),
                         t.acento,
@@ -485,8 +626,8 @@ impl Render for Campo {
                 let a = if s.seleccion.is_empty() { s.siguiente(s.cursor()) } else { s.seleccion.end };
                 s.mover(a, cx)
             },
-            Arriba => |s, cx| { let a = s.vertical(-1.); s.mover(a, cx) },
-            Abajo => |s, cx| { let a = s.vertical(1.); s.mover(a, cx) },
+            Arriba => |s, cx| s.flecha(-1, cx),
+            Abajo => |s, cx| s.flecha(1, cx),
             PalabraIzquierda => |s, cx| { let a = s.palabra_anterior(s.cursor()); s.mover(a, cx) },
             PalabraDerecha => |s, cx| { let a = s.palabra_siguiente(s.cursor()); s.mover(a, cx) },
             SeleccionarIzquierda => |s, cx| { let a = s.anterior(s.cursor()); s.seleccionar_hasta(a, cx) },
@@ -501,9 +642,15 @@ impl Render for Campo {
             Inicio => |s, cx| { let a = s.linea().start; s.mover(a, cx) },
             Fin => |s, cx| { let a = s.linea().end; s.mover(a, cx) },
             Pegar => |s, cx| {
-                if let Some(x) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                let Some(c) = cx.read_from_clipboard() else { return };
+                if let Some(x) = c.text().filter(|x| !x.is_empty()) {
                     let r = s.seleccion.clone();
-                    s.reemplazar(r, &x.replace("\r\n", "\n"), cx);
+                    let x = x.replace("\r\n", "\n");
+                    let x = if s.una_linea { x.replace('\n', " ") } else { x };
+                    s.reemplazar(r, &x, cx);
+                } else if !s.una_linea {
+                    let a = adjuntos_de(c);
+                    if !a.is_empty() { cx.emit(EventoCampo::Adjuntar(a)) }
                 }
             },
             Cortar => |s, cx| {
@@ -519,8 +666,11 @@ impl Render for Campo {
                     s.mover(c, cx);
                 }
             },
-            SaltoDeLinea => |s, cx| { let r = s.seleccion.clone(); s.reemplazar(r, "\n", cx) },
-            Aceptar => |_s, cx| cx.emit(EventoCampo::Enviar),
+            SaltoDeLinea => |s, cx| {
+                if !s.una_linea { let r = s.seleccion.clone(); s.reemplazar(r, "\n", cx) }
+            },
+            Aceptar => |s, cx| cx.emit(if s.con_lista { EventoCampo::Elegir } else { EventoCampo::Enviar }),
+            Completar => |s, cx| if s.con_lista { cx.emit(EventoCampo::Elegir) },
         };
 
         let base = div()
@@ -528,7 +678,13 @@ impl Render for Campo {
             .key_context("Campo")
             .track_focus(&self.foco)
             .track_scroll(&self.scroll)
-            .overflow_y_scroll()
+            .map(|d| {
+                if self.una_linea {
+                    d.flex().whitespace_nowrap().overflow_x_scroll()
+                } else {
+                    d.overflow_y_scroll()
+                }
+            })
             .w_full()
             .min_h(px(ALTO_LINEA))
             .max_h(px(ALTO_LINEA * LINEAS_MAX))
@@ -574,7 +730,19 @@ impl Render for Campo {
                 MouseButton::Left,
                 cx.listener(|s, _, _, _| s.arrastrando = false),
             )
-            .child(div().relative().w_full().child(trazo).child(texto));
+            .child(
+                div()
+                    .relative()
+                    .map(|d| {
+                        if self.una_linea {
+                            d.flex_none().min_w_full().pr(px(2.))
+                        } else {
+                            d.w_full()
+                        }
+                    })
+                    .child(trazo)
+                    .child(texto),
+            );
         acciones(base, cx)
     }
 }

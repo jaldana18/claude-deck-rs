@@ -5,9 +5,9 @@ use std::f32::consts::TAU;
 use deck_core::{Actividad, PRINCIPAL};
 use gpui::{prelude::*, *};
 
-use crate::app::{AUTOCOMPACTAR, Deck, Pestana};
+use crate::app::{Capa, Deck, Pestana};
 use crate::componentes::*;
-use crate::presentacion as pr;
+use crate::presentacion::{self as pr, porcentaje};
 use crate::tema::Tema;
 
 pub const ANCHO: f32 = 304.;
@@ -194,31 +194,7 @@ impl Deck {
                     )
                     .child("contexto del principal"),
             )
-            .child(
-                div()
-                    .relative()
-                    .h(px(10.))
-                    .flex_none()
-                    .my(px(2.))
-                    .rounded(px(3.))
-                    .bg(t.borde)
-                    .child(
-                        div()
-                            .h_full()
-                            .rounded(px(3.))
-                            .w(relative(fraccion.unwrap_or(0.).clamp(0., 1.) as f32))
-                            .bg(if alto { t.espera } else { t.reposo }),
-                    )
-                    .children(auto.map(|u| {
-                        div()
-                            .absolute()
-                            .left(relative(u as f32))
-                            .top(px(-3.))
-                            .w(px(2.))
-                            .h(px(16.))
-                            .bg(t.texto)
-                    })),
-            )
+            .child(barra_contexto(fraccion, auto, t))
             .child(
                 div()
                     .flex()
@@ -234,26 +210,24 @@ impl Deck {
                     )
                     .child(
                         div()
+                            .id("configurar-auto")
                             .flex_1()
                             .text_right()
-                            .child(format!("sola al {}", porcentaje(AUTOCOMPACTAR))),
+                            .cursor_pointer()
+                            .text_color(t.acento)
+                            .hover(|s| s.underline())
+                            .child(match auto {
+                                Some(u) => format!("sola al {}", porcentaje(u)),
+                                None => "sola: no".into(),
+                            })
+                            .tooltip(pista_de("Configurar el autocompactado (Ctrl ,)"))
+                            .on_click(cx.listener(|d, _, w, cx| {
+                                d.alternar_capa(Capa::Autocompactado, w, cx)
+                            })),
                     )
                     .child(
-                        div()
-                            .id("autocompactar")
-                            .w(px(32.))
-                            .h(px(18.))
-                            .flex_none()
-                            .p(px(2.))
-                            .rounded(px(9.))
-                            .cursor_pointer()
-                            .flex()
-                            .when(auto.is_some(), |d| d.justify_end().bg(t.acento))
-                            .when(auto.is_none(), |d| d.bg(t.borde_fuerte))
-                            .child(div().size(px(14.)).rounded(px(7.)).bg(t.sobre_color))
-                            .tooltip(pista_de(
-                                "Vale para el proyecto y se aplica al volver a abrir la sesión",
-                            ))
+                        interruptor("autocompactar", auto.is_some(), t)
+                            .tooltip(pista_de("Vale para todas las sesiones del proyecto"))
                             .on_click(cx.listener(|d, _, _, cx| d.alternar_autocompactar(cx))),
                     ),
             )
@@ -336,10 +310,6 @@ impl Deck {
                 }))
             })
     }
-}
-
-fn porcentaje(f: f64) -> String {
-    format!("{:.0} %", f * 100.)
 }
 
 /// Anillo del porcentaje de contexto.

@@ -9,45 +9,23 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_channel::Receiver;
 use claude_protocol::ModoPermisos;
 use deck_core::{
-    Actividad, Cambio, Comando, Decision, ErrorGestor, Evento, Gestor, Lanzador, PRINCIPAL, Sesion,
-    Tarjeta,
+    Actividad, Adjunto, Cambio, Comando, Decision, ErrorGestor, Evento, Gestor, Lanzador,
+    PRINCIPAL, Sesion, SesionEnDisco, Tarjeta,
 };
 use deck_store::{PestanaGuardada, Store, Workspace};
 use gpui::{prelude::*, *};
 use serde_json::{Value, json};
 
 use crate::campo::{Campo, EventoCampo};
+use crate::capas::FilaCapa;
 use crate::markdown;
 use crate::presentacion::{self as pr, Fila, Linea, Tipo, Vista as Vistazo};
 use crate::tema::{Estado, Tema};
 
-actions!(
-    deck,
-    [
-        CambiarVista,
-        SiguientePermiso,
-        NuevaPestana,
-        PestanaSiguiente,
-        PestanaAnterior,
-        Escapar
-    ]
-);
-
-pub fn atajos() -> Vec<KeyBinding> {
-    vec![
-        KeyBinding::new("ctrl-e", CambiarVista, None),
-        KeyBinding::new("ctrl-j", SiguientePermiso, None),
-        KeyBinding::new("ctrl-t", NuevaPestana, None),
-        KeyBinding::new("ctrl-tab", PestanaSiguiente, None),
-        KeyBinding::new("ctrl-shift-tab", PestanaAnterior, None),
-        KeyBinding::new("escape", Escapar, None),
-    ]
-}
-
 pub const CHAT_MIN: f32 = 420.;
 pub const CHAT_MAX: f32 = 900.;
 const CHAT_DEFECTO: f32 = 620.;
-/// Umbral del interruptor de compactar solo.
+/// Umbral con el que se enciende compactar solo.
 pub const AUTOCOMPACTAR: f64 = 0.85;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -80,6 +58,55 @@ pub enum Menu {
     Modelo,
     Modo,
     ConfirmarAutoTotal,
+    Respaldo,
+    /// Menú contextual de una pestaña, donde se hizo clic.
+    Pestana(usize, Point<Pixels>),
+}
+
+/// Lo que se abre por encima de toda la ventana.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Capa {
+    Paleta,
+    Sesiones,
+    Atajos,
+    Autocompactado,
+}
+
+/// Comando con barra que anuncia el CLI.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComandoCli {
+    pub nombre: String,
+    pub descripcion: String,
+}
+
+pub struct Renombrando {
+    pub id: String,
+    pub campo: Entity<Campo>,
+    _avisos: [Subscription; 2],
+}
+
+impl Renombrando {
+    pub fn nuevo(id: String, campo: Entity<Campo>, avisos: [Subscription; 2]) -> Self {
+        Renombrando {
+            id,
+            campo,
+            _avisos: avisos,
+        }
+    }
+}
+
+pub struct Busqueda {
+    pub campo: Entity<Campo>,
+    /// Filas del chat que coinciden y cuál se está viendo.
+    pub filas: Vec<usize>,
+    pub actual: usize,
+}
+
+/// Lo que ofrece el campo de mensaje al escribir `/` o `@`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sugerencia {
+    pub texto: String,
+    pub detalle: String,
 }
 
 #[derive(Clone, Debug)]
@@ -125,16 +152,35 @@ impl Seleccion {
 pub struct Pestana {
     pub id: String,
     pub titulo: String,
+    /// Lo puso el usuario: no se deduce de la conversación.
+    pub titulo_manual: bool,
     pub cwd: PathBuf,
     pub sesion: Option<Sesion>,
     pub modelos: Vec<Modelo>,
     pub modelo: Option<String>,
+    /// Modelo de respaldo elegido y con cuál se lanzó el CLI.
+    pub respaldo: Option<String>,
+    pub respaldo_lanzado: Option<String>,
+    /// Al terminar el proceso se vuelve a lanzar.
+    pub reabrir: bool,
     pub modo: ModoPermisos,
     pub error: Option<String>,
     /// El proceso de `claude` ya no está: hay que retomar para escribir.
     pub parada: bool,
     pub detenida: bool,
     pub campo: Entity<Campo>,
+    pub comandos: Vec<ComandoCli>,
+    /// Archivos del proyecto para `@`; se leen al primer uso.
+    pub archivos: Option<Rc<Vec<String>>>,
+    pub sugerencias: Vec<Sugerencia>,
+    pub sugerida: usize,
+    /// Desde dónde reemplaza la sugerencia.
+    pub sugerir_desde: usize,
+    /// Posición al recorrer los mensajes enviados, desde el más reciente.
+    pub historial: Option<usize>,
+    pub borrador: String,
+    pub adjuntos: Vec<Adjunto>,
+    pub busqueda: Option<Busqueda>,
 
     pub filas: Vec<Fila>,
     pub lista: ListState,
@@ -143,6 +189,7 @@ pub struct Pestana {
     pub razonamientos: HashSet<usize>,
 
     pub vista: Vista,
+    pub solo_chat: bool,
     pub agente_abierto: Option<String>,
     pub agente_detalle: String,
     pub seleccion: Option<Seleccion>,
@@ -152,16 +199,27 @@ pub struct Pestana {
     pub zoom: f32,
     pub todos: bool,
     pub filtro: Option<Estado>,
-    pub respuestas: HashMap<(String, usize), String>,
+    pub respuestas: HashMap<(String, usize), Vec<String>>,
+    /// Respuesta escrita a mano a una pregunta.
+    pub otras: HashMap<(String, usize), Entity<Campo>>,
 }
 
 impl Pestana {
-    fn nueva(g: &PestanaGuardada, vista: Vista, cx: &mut Context<Deck>) -> Pestana {
+    fn nueva(
+        g: &PestanaGuardada,
+        vista: Vista,
+        solo_chat: bool,
+        cx: &mut Context<Deck>,
+    ) -> Pestana {
         let campo = cx.new(|cx| Campo::nuevo("Pide algo o corrige el rumbo", cx));
         let id = g.id.clone();
         cx.subscribe(&campo, move |d: &mut Deck, _, e, cx| match e {
             EventoCampo::Enviar => d.enviar_mensaje(&id, cx),
-            EventoCampo::Cambio => cx.notify(),
+            EventoCampo::Cambio => d.sugerir(&id, cx),
+            EventoCampo::Mover(n) => d.mover_sugerencia(&id, *n, cx),
+            EventoCampo::Elegir => d.elegir_sugerencia(&id, cx),
+            EventoCampo::Historial(n) => d.recorrer_historial(&id, *n, cx),
+            EventoCampo::Adjuntar(a) => d.adjuntar(&id, a.clone(), cx),
         })
         .detach();
         let lista = ListState::new(1, ListAlignment::Top, px(400.));
@@ -169,10 +227,14 @@ impl Pestana {
         Pestana {
             id: g.id.clone(),
             titulo: g.titulo.clone(),
+            titulo_manual: g.titulo_manual,
             cwd: g.cwd.clone(),
             sesion: None,
             modelos: Vec::new(),
             modelo: g.modelo.clone(),
+            respaldo: g.modelo_respaldo.clone(),
+            respaldo_lanzado: None,
+            reabrir: false,
             modo: g
                 .modo_permisos
                 .clone()
@@ -182,12 +244,22 @@ impl Pestana {
             parada: false,
             detenida: false,
             campo,
+            comandos: Vec::new(),
+            archivos: None,
+            sugerencias: Vec::new(),
+            sugerida: 0,
+            sugerir_desde: 0,
+            historial: None,
+            borrador: String::new(),
+            adjuntos: Vec::new(),
+            busqueda: None,
             filas: Vec::new(),
             lista,
             md: HashMap::new(),
             vistazos: HashMap::new(),
             razonamientos: HashSet::new(),
             vista,
+            solo_chat,
             agente_abierto: None,
             agente_detalle: PRINCIPAL.into(),
             seleccion: None,
@@ -197,6 +269,7 @@ impl Pestana {
             todos: false,
             filtro: None,
             respuestas: HashMap::new(),
+            otras: HashMap::new(),
         }
     }
 
@@ -218,6 +291,23 @@ impl Pestana {
         self.sesion.is_some() && !self.parada
     }
 
+    pub fn puede_enviar(&self, cx: &App) -> bool {
+        self.puede_escribir()
+            && (!self.adjuntos.is_empty() || !self.campo.read(cx).texto().trim().is_empty())
+    }
+
+    pub fn nombre_de_modelo(&self, valor: &str) -> String {
+        self.modelos
+            .iter()
+            .find(|x| x.valor == *valor)
+            .map_or_else(|| pr::nombre_modelo(valor), |x| x.nombre.clone())
+    }
+
+    /// El CLI sigue con otro modelo de respaldo que el elegido.
+    pub fn respaldo_pendiente(&self) -> bool {
+        self.puede_escribir() && self.respaldo != self.respaldo_lanzado
+    }
+
     fn conectar(&mut self, s: Sesion) {
         self.error = None;
         self.parada = false;
@@ -227,6 +317,7 @@ impl Pestana {
                 self.anotar(t);
             }
             self.md.clear();
+            self.modo = a.salud.modo_permisos.unwrap_or(self.modo);
             self.rehacer_filas(&a);
         }
         self.sesion = Some(s);
@@ -274,6 +365,7 @@ impl Pestana {
                 }
                 Cambio::Entrada(_) | Cambio::Sesion => lista = true,
                 Cambio::Ocupado if a.ocupado => self.detenida = false,
+                Cambio::Modo => self.modo = a.salud.modo_permisos.unwrap_or(self.modo),
                 _ => {}
             }
         }
@@ -286,10 +378,14 @@ impl Pestana {
         // Una llamada cambia de alto al fallar, al plegarse su grupo o al salir
         // de la memoria, y eso solo le pasa a las recientes.
         if lista || cambios.iter().any(|c| matches!(c, Cambio::Tarjeta(_))) {
-            for i in self.filas.len().saturating_sub(40)..self.filas.len() {
-                if matches!(self.filas[i], Fila::Herramientas(_)) {
-                    self.lista.remeasure_items(i..i + 1);
-                }
+            self.remedir_llamadas();
+        }
+    }
+
+    fn remedir_llamadas(&self) {
+        for i in self.filas.len().saturating_sub(40)..self.filas.len() {
+            if matches!(self.filas[i], Fila::Herramientas(_)) {
+                self.lista.remeasure_items(i..i + 1);
             }
         }
     }
@@ -306,6 +402,26 @@ pub struct Deck {
     pub ultimas: usize,
     pub aviso: Option<String>,
     pub foco: FocusHandle,
+
+    pub capa: Option<Capa>,
+    pub buscador: Entity<Campo>,
+    pub filas_capa: Rc<Vec<FilaCapa>>,
+    pub elegida: usize,
+    pub lista_capa: UniformListScrollHandle,
+    pub sesiones: Rc<Vec<SesionEnDisco>>,
+    pub cargando_sesiones: bool,
+
+    /// Ids de pestaña, de la usada más recientemente a la que menos.
+    pub recientes: Vec<String>,
+    /// Con Ctrl Tab abierto, posición en el orden de uso.
+    pub cambiador: Option<usize>,
+    pub cerradas: Vec<PestanaGuardada>,
+    pub renombrando: Option<Renombrando>,
+    pub barra: ScrollHandle,
+    /// Las pestañas nuevas empiezan en «Solo chat».
+    pub solo_chat_nuevas: bool,
+    /// Pestaña cuyo proceso acaba de cerrarse para volver a lanzarlo.
+    relanzar: Option<String>,
 }
 
 pub fn ahora_ms() -> u64 {
@@ -345,6 +461,15 @@ impl Deck {
     ) -> Self {
         let estado = gestor.estado();
         let ajustes = &estado.ajustes;
+        let buscador = cx.new(|cx| Campo::de_una_linea("Buscar", cx));
+        buscador.update(cx, |c, _| c.con_lista(true));
+        cx.subscribe_in(&buscador, window, |d, _, e, window, cx| match e {
+            EventoCampo::Cambio => d.rehacer_capa(cx),
+            EventoCampo::Mover(n) => d.mover_en_capa(*n, cx),
+            EventoCampo::Elegir => d.elegir_en_capa(d.elegida, window, cx),
+            _ => {}
+        })
+        .detach();
         let mut d = Deck {
             pestanas: Vec::new(),
             activa: 0,
@@ -367,6 +492,23 @@ impl Deck {
                 )
             }),
             foco: cx.focus_handle(),
+            capa: None,
+            buscador,
+            filas_capa: Rc::default(),
+            elegida: 0,
+            lista_capa: UniformListScrollHandle::new(),
+            sesiones: Rc::default(),
+            cargando_sesiones: false,
+            recientes: Vec::new(),
+            cambiador: None,
+            cerradas: Vec::new(),
+            renombrando: None,
+            barra: ScrollHandle::new(),
+            solo_chat_nuevas: ajustes
+                .get("solo_chat")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            relanzar: None,
             gestor,
         };
 
@@ -382,29 +524,36 @@ impl Deck {
                 w.and_then(|w| w.disposicion.get("vista"))
                     .and_then(Value::as_str),
             );
-            d.pestanas.push(Pestana::nueva(p, vista, cx));
+            let solo_chat = w
+                .and_then(|w| w.disposicion.get("solo_chat"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            d.pestanas.push(Pestana::nueva(p, vista, solo_chat, cx));
         }
 
+        d.recientes
+            .extend(d.pestanas.get(d.activa).map(|p| p.id.clone()));
         d.escuchar(eventos, cx);
         d.latir(cx);
-        d.restaurar(carpeta, cx);
+        d.restaurar(carpeta, window, cx);
         d.enfocar(window, cx);
         d
     }
 
     /// Lanzar los procesos y releer los transcripts tarda: la ventana se pinta
     /// antes y las pestañas se conectan cuando están listas.
-    fn restaurar(&mut self, carpeta: Option<PathBuf>, cx: &mut Context<Self>) {
+    fn restaurar(&mut self, carpeta: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let g = self.gestor.clone();
         let tarea = cx.background_executor().spawn(async move { g.restaurar() });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let r = tarea.await;
-            this.update(cx, |d, cx| {
+            this.update_in(cx, |d, window, cx| {
                 for (id, r) in r {
                     d.conectar(&id, r, cx);
                 }
                 if let Some(c) = carpeta {
                     d.abrir_carpeta(c, cx);
+                    d.enfocar(window, cx);
                 }
             })
             .ok();
@@ -424,6 +573,9 @@ impl Deck {
                 let vivo = this.update(cx, |d, cx| {
                     for e in lote {
                         d.evento(e);
+                        if let Some(id) = d.relanzar.take() {
+                            d.retomar_pestana(&id, cx);
+                        }
                     }
                     cx.notify();
                 });
@@ -471,9 +623,24 @@ impl Deck {
             p.conectar(s);
         }
         match e {
-            Evento::Cambios { cambios, .. } => p.aplicar(&cambios),
-            Evento::Catalogo { catalogo, .. } => p.modelos = modelos(&catalogo),
+            Evento::Cambios { cambios, .. } => {
+                p.aplicar(&cambios);
+                if cambios
+                    .iter()
+                    .any(|c| matches!(c, Cambio::Entrada(_) | Cambio::Sesion))
+                {
+                    self.titular(&id);
+                }
+            }
+            Evento::Catalogo { catalogo, .. } => {
+                p.modelos = modelos(&catalogo);
+                p.comandos = comandos(&catalogo);
+            }
             Evento::Error { mensaje, .. } => p.error = Some(mensaje),
+            Evento::Terminada { .. } if p.reabrir => {
+                p.reabrir = false;
+                self.relanzar = Some(id);
+            }
             Evento::Terminada { codigo, stderr, .. } => {
                 p.parada = true;
                 // Tras un turno interrumpido el CLI sale con código 1 sin que
@@ -492,6 +659,7 @@ impl Deck {
 
     fn conectar(&mut self, id: &str, r: Result<Sesion, ErrorGestor>, cx: &mut Context<Self>) {
         if let Some(p) = self.pestanas.iter_mut().find(|p| p.id == id) {
+            p.respaldo_lanzado = p.respaldo.clone();
             match r {
                 Ok(s) => p.conectar(s),
                 Err(e) => {
@@ -500,6 +668,7 @@ impl Deck {
                 }
             }
         }
+        self.titular(id);
         cx.notify();
     }
 
@@ -519,7 +688,7 @@ impl Deck {
         window.focus(&foco, cx);
     }
 
-    fn persistir(&mut self, f: impl FnOnce(&mut deck_store::EstadoDeck)) {
+    pub fn persistir(&mut self, f: impl FnOnce(&mut deck_store::EstadoDeck)) {
         if let Err(e) = self.gestor.modificar(f) {
             self.aviso = Some(e.to_string());
         }
@@ -542,7 +711,11 @@ impl Deck {
         }
         self.activa = i;
         self.menu = None;
+        self.cambiador = None;
+        self.barra.scroll_to_item(i);
         let id = self.pestanas[i].id.clone();
+        self.recientes.retain(|x| *x != id);
+        self.recientes.insert(0, id.clone());
         self.persistir(|e| {
             e.workspace_activo = e
                 .workspaces
@@ -586,6 +759,19 @@ impl Deck {
     }
 
     pub fn abrir_carpeta(&mut self, cwd: PathBuf, cx: &mut Context<Self>) {
+        self.abrir_guardada(
+            PestanaGuardada {
+                cwd,
+                ..Default::default()
+            },
+            cx,
+        )
+    }
+
+    /// Pestaña nueva con lo que ya traiga `g`: una sesión que retomar, un
+    /// título, un modelo.
+    pub fn abrir_guardada(&mut self, g: PestanaGuardada, cx: &mut Context<Self>) {
+        let cwd = g.cwd.clone();
         let base = cwd
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -611,21 +797,28 @@ impl Deck {
         let ms = ahora_ms();
         let g = PestanaGuardada {
             id: format!("p{ms}-{}", self.pestanas.len()),
-            titulo: nombre.clone(),
-            cwd: cwd.clone(),
+            titulo: if g.titulo.is_empty() {
+                nombre.clone()
+            } else {
+                g.titulo.clone()
+            },
             creada_ms: ms,
-            ..Default::default()
+            ..g
         };
-        self.pestanas.push(Pestana::nueva(&g, Vista::Flujo, cx));
+        let solo_chat = self.solo_chat_nuevas;
+        self.pestanas
+            .push(Pestana::nueva(&g, Vista::Flujo, solo_chat, cx));
         self.activa = self.pestanas.len() - 1;
+        self.barra.scroll_to_item(self.activa);
         let id = g.id.clone();
+        self.recientes.insert(0, id.clone());
         self.persistir(|e| {
             e.pestanas.push(g.clone());
             e.workspaces.push(Workspace {
                 nombre: nombre.clone(),
                 cwd,
                 pestanas: vec![id],
-                disposicion: json!({ "vista": Vista::Flujo.clave() }),
+                disposicion: json!({ "vista": Vista::Flujo.clave(), "solo_chat": solo_chat }),
             });
             e.workspace_activo = Some(nombre);
         });
@@ -655,7 +848,15 @@ impl Deck {
     }
 
     pub fn retomar(&mut self, cx: &mut Context<Self>) {
-        let Some(p) = self.actual_mut() else { return };
+        if let Some(id) = self.actual().map(|p| p.id.clone()) {
+            self.retomar_pestana(&id, cx);
+        }
+    }
+
+    fn retomar_pestana(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(p) = self.pestanas.iter_mut().find(|p| p.id == id) else {
+            return;
+        };
         p.sesion = None;
         p.error = None;
         p.parada = false;
@@ -676,13 +877,27 @@ impl Deck {
             return;
         }
         let p = self.pestanas.remove(i);
+        self.recientes.retain(|x| *x != p.id);
+        self.renombrando = None;
+        if let Some(g) = self
+            .gestor
+            .estado()
+            .pestanas
+            .into_iter()
+            .find(|g| g.id == p.id)
+        {
+            self.cerradas.push(g);
+        }
         if let Err(e) = self.gestor.cerrar(&p.id) {
             self.aviso = Some(e.to_string());
         }
         self.persistir(|e| e.workspaces.retain(|w| !w.pestanas.is_empty()));
-        if self.activa > i || self.activa >= self.pestanas.len() {
-            self.activa = self.activa.saturating_sub(1);
-        }
+        // Como en el navegador: se vuelve a la que se usaba antes.
+        let anterior = self
+            .recientes
+            .first()
+            .and_then(|id| self.pestanas.iter().position(|p| p.id == *id));
+        self.activa = anterior.unwrap_or(0);
         self.elegir_pestana(self.activa, window, cx);
         cx.notify();
     }
@@ -709,14 +924,21 @@ impl Deck {
         let Some(p) = self.pestanas.iter_mut().find(|p| p.id == id) else {
             return;
         };
-        if !p.puede_escribir() || p.campo.read(cx).texto().trim().is_empty() {
+        if !p.puede_enviar(cx) {
             return;
         }
         let texto = p.campo.update(cx, |c, cx| c.tomar(cx));
+        let adjuntos = std::mem::take(&mut p.adjuntos);
         if let Some(s) = &p.sesion {
-            s.enviar(Comando::Enviar { texto });
+            s.enviar(if adjuntos.is_empty() {
+                Comando::Enviar { texto }
+            } else {
+                Comando::EnviarConAdjuntos { texto, adjuntos }
+            });
         }
+        p.sugerencias.clear();
         p.error = None;
+        p.historial = None;
         p.lista.set_follow_mode(FollowMode::Tail);
         cx.notify();
     }
@@ -738,17 +960,7 @@ impl Deck {
     pub fn responder(&mut self, request_id: String, decision: Decision, cx: &mut Context<Self>) {
         if let Some(p) = self.actual_mut() {
             p.respuestas.retain(|(r, _), _| *r != request_id);
-            // Para una edición, «siempre» es pasar la sesión a Auto-editar. El
-            // backend no reenvía el aviso del CLI y el selector mentiría.
-            let edita = p.sesion.as_ref().is_some_and(|s| {
-                s.actividad()
-                    .permisos
-                    .iter()
-                    .any(|x| x.request_id == request_id && pr::edita_archivos(&x.herramienta))
-            });
-            if edita && decision == Decision::PermitirSiempre && p.modo == ModoPermisos::Default {
-                p.modo = ModoPermisos::AcceptEdits;
-            }
+            p.otras.retain(|(r, _), _| *r != request_id);
         }
         self.comando(Comando::ResponderPermiso {
             request_id,
@@ -776,32 +988,77 @@ impl Deck {
         cx.notify();
     }
 
+    /// `--fallback-model` solo se lee al arrancar: una sesión sin mensajes se
+    /// reinicia sola y las demás lo ofrecen.
+    pub fn elegir_respaldo(&mut self, valor: Option<String>, cx: &mut Context<Self>) {
+        self.menu = None;
+        if let Some(p) = self.actual_mut() {
+            p.respaldo = valor.clone();
+            let id = p.id.clone();
+            let sin_empezar = p.filas.is_empty() && !p.ocupada();
+            let pendiente = p.respaldo_pendiente();
+            self.persistir(|e| {
+                if let Some(p) = e.pestana_mut(&id) {
+                    p.modelo_respaldo = valor;
+                }
+            });
+            if pendiente && sin_empezar {
+                self.reiniciar(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Cierra el CLI y lo vuelve a lanzar con `--resume`.
+    pub fn reiniciar(&mut self, cx: &mut Context<Self>) {
+        let Some(p) = self.actual_mut() else { return };
+        if p.ocupada() || !p.puede_escribir() {
+            return;
+        }
+        p.reabrir = true;
+        self.comando(Comando::Cerrar);
+        cx.notify();
+    }
+
+    pub fn adjuntar(&mut self, id: &str, a: Vec<Adjunto>, cx: &mut Context<Self>) {
+        if let Some(p) = self.pestanas.iter_mut().find(|p| p.id == id) {
+            for x in a {
+                if !p.adjuntos.contains(&x) {
+                    p.adjuntos.push(x);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn pedir_adjuntos(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.actual().map(|p| p.id.clone()) else {
+            return;
+        };
+        let r = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Adjuntar".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(rutas))) = r.await {
+                let a = rutas
+                    .into_iter()
+                    .map(|ruta| Adjunto::Archivo { ruta })
+                    .collect();
+                this.update(cx, |d, cx| d.adjuntar(&id, a, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
     pub fn elegir_modo(&mut self, modo: ModoPermisos, cx: &mut Context<Self>) {
         self.menu = None;
         self.comando(Comando::CambiarModo { modo });
         if let Some(p) = self.actual_mut() {
             p.modo = modo;
-            let id = p.id.clone();
-            self.persistir(|e| {
-                if let Some(p) = e.pestana_mut(&id) {
-                    p.modo_permisos = Some(modo.como_str().into());
-                }
-            });
         }
-        cx.notify();
-    }
-
-    pub fn alternar_autocompactar(&mut self, cx: &mut Context<Self>) {
-        let Some(cwd) = self.actual().map(|p| p.cwd.clone()) else {
-            return;
-        };
-        self.persistir(|e| {
-            let p = e.prefs_mut(&cwd);
-            p.autocompactar = match p.autocompactar {
-                Some(_) => None,
-                None => Some(AUTOCOMPACTAR),
-            };
-        });
         cx.notify();
     }
 
@@ -810,20 +1067,52 @@ impl Deck {
     pub fn elegir_vista(&mut self, vista: Vista, cx: &mut Context<Self>) {
         if let Some(p) = self.actual_mut() {
             p.vista = vista;
+            p.solo_chat = false;
             p.visor = None;
-            let id = p.id.clone();
-            self.persistir(|e| {
-                if let Some(w) = e.workspaces.iter_mut().find(|w| w.pestanas.contains(&id)) {
-                    w.disposicion = json!({ "vista": vista.clave() });
-                }
-            });
         }
+        self.guardar_disposicion();
+        cx.notify();
+    }
+
+    fn guardar_disposicion(&mut self) {
+        let Some(p) = self.actual() else { return };
+        let id = p.id.clone();
+        let d = json!({ "vista": p.vista.clave(), "solo_chat": p.solo_chat });
+        self.persistir(|e| {
+            if let Some(w) = e.workspaces.iter_mut().find(|w| w.pestanas.contains(&id)) {
+                w.disposicion = d;
+            }
+        });
+    }
+
+    pub fn alternar_solo_chat(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.actual_mut() {
+            p.solo_chat = !p.solo_chat;
+            // El ancho de lectura cambia y con él todas las alturas.
+            p.lista.remeasure();
+        }
+        self.guardar_disposicion();
+        cx.notify();
+    }
+
+    pub fn salir_de_solo_chat(&mut self, cx: &mut Context<Self>) {
+        if self.actual().is_some_and(|p| p.solo_chat) {
+            self.alternar_solo_chat(cx);
+        }
+    }
+
+    pub fn alternar_solo_chat_nuevas(&mut self, cx: &mut Context<Self>) {
+        self.solo_chat_nuevas = !self.solo_chat_nuevas;
+        self.ajustar("solo_chat", json!(self.solo_chat_nuevas));
         cx.notify();
     }
 
     /// Abre un agente en el flujo (`None` vuelve a la sesión completa).
     pub fn abrir_agente(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        if self.actual().is_some_and(|p| p.vista != Vista::Flujo) {
+        if self
+            .actual()
+            .is_some_and(|p| p.vista != Vista::Flujo || p.solo_chat)
+        {
             self.elegir_vista(Vista::Flujo, cx);
         }
         if let Some(p) = self.actual_mut() {
@@ -858,11 +1147,13 @@ impl Deck {
     pub fn plegar(&mut self, id: String, abierta: bool, cx: &mut Context<Self>) {
         if let Some(p) = self.actual_mut() {
             p.plegado.insert(id, abierta);
+            p.remedir_llamadas();
         }
         cx.notify();
     }
 
     pub fn abrir_visor(&mut self, t: &Tarjeta, cx: &mut Context<Self>) {
+        self.salir_de_solo_chat(cx);
         let Some(p) = self.actual_mut() else { return };
         let Some(ruta) = pr::ruta_de(&t.entrada) else {
             return;
@@ -971,17 +1262,48 @@ impl Deck {
         self.elegir_vista(v, cx);
     }
 
-    /// Cierra lo último que se abrió encima.
-    pub fn escapar(&mut self, cx: &mut Context<Self>) {
-        if self.menu.take().is_none()
-            && let Some(p) = self.actual_mut()
-            && p.visor.take().is_none()
-            && p.seleccion.take().is_none()
-        {
-            p.agente_abierto = None;
-        }
+    /// Cierra lo último que se abrió encima; si no hay nada, detiene el turno.
+    pub fn escapar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
+        if self.renombrando.take().is_some() || self.capa.take().is_some() {
+            return self.enfocar(window, cx);
+        }
+        if self.cambiador.take().is_some() || self.menu.take().is_some() {
+            return;
+        }
+        let Some(p) = self.actual_mut() else { return };
+        if !p.sugerencias.is_empty() {
+            p.sugerencias.clear();
+            return p.campo.update(cx, |c, _| c.con_lista(false));
+        }
+        if p.busqueda.take().is_some() {
+            return self.enfocar(window, cx);
+        }
+        if p.visor.take().is_some()
+            || p.seleccion.take().is_some()
+            || p.agente_abierto.take().is_some()
+        {
+            return;
+        }
+        if p.ocupada() {
+            self.detener(cx);
+        }
     }
+}
+
+fn comandos(catalogo: &Value) -> Vec<ComandoCli> {
+    let texto = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+    catalogo
+        .get("commands")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|c| ComandoCli {
+            nombre: texto(c, "name"),
+            descripcion: texto(c, "description"),
+        })
+        .filter(|c| !c.nombre.is_empty())
+        .collect()
 }
 
 fn modelos(catalogo: &Value) -> Vec<Modelo> {

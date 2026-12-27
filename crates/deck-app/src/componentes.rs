@@ -329,3 +329,178 @@ pub fn flecha(abierto: bool) -> &'static str {
         "ui/derecha.svg"
     }
 }
+
+// ---------------------------------------------------------------- copiar
+
+/// Lo último que se copió, mientras el botón lo confirma.
+#[derive(Default)]
+pub struct Copiado {
+    clave: Option<SharedString>,
+    vez: u64,
+}
+
+impl Global for Copiado {}
+
+const CONFIRMACION: Duration = Duration::from_millis(1500);
+
+pub fn copiar(clave: impl Into<SharedString>, texto: String, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(texto));
+    let c = cx.default_global::<Copiado>();
+    c.clave = Some(clave.into());
+    c.vez += 1;
+    let vez = c.vez;
+    cx.refresh_windows();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(CONFIRMACION).await;
+        cx.update(|cx| {
+            let c = cx.default_global::<Copiado>();
+            if c.vez == vez {
+                c.clave = None;
+                cx.refresh_windows();
+            }
+        });
+    })
+    .detach();
+}
+
+pub fn se_copio(clave: &str, cx: &App) -> bool {
+    cx.try_global::<Copiado>()
+        .and_then(|c| c.clave.as_ref())
+        .is_some_and(|c| c.as_ref() == clave)
+}
+
+/// Botón que confirma con «Copiado». `oscuro` es para los bloques de código.
+pub fn boton_copiar(
+    clave: impl Into<SharedString>,
+    texto: impl Into<SharedString>,
+    oscuro: bool,
+    t: &Tema,
+    cx: &App,
+) -> Stateful<Div> {
+    let (clave, texto) = (clave.into(), texto.into());
+    let hecho = se_copio(&clave, cx);
+    let (color, fondo, borde): (Hsla, Hsla, Hsla) = if oscuro {
+        (
+            rgb(if hecho {
+                codigo::VERDE
+            } else {
+                codigo::TEXTO_2
+            })
+            .into(),
+            t.codigo_barra.into(),
+            t.codigo_borde.into(),
+        )
+    } else {
+        (
+            if hecho { t.terminado } else { t.texto_2 }.into(),
+            t.superficie.into(),
+            t.borde.into(),
+        )
+    };
+    div()
+        .id(ElementId::Name(clave.clone()))
+        .h(px(22.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .px(px(7.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(borde)
+        .bg(fondo)
+        .cursor_pointer()
+        .font_family(fuente::INTERFAZ)
+        .text_size(px(11.))
+        .line_height(px(16.))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(color)
+        .child(icono(
+            if hecho {
+                Estado::Terminado.icono()
+            } else {
+                "ui/copiar.svg"
+            },
+            11.,
+            color,
+        ))
+        .child(if hecho { "Copiado" } else { "Copiar" })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            copiar(clave.clone(), texto.to_string(), cx)
+        })
+}
+
+// ---------------------------------------------------------------- capas
+
+/// Oscurece la ventana bajo lo que se abre encima. Usa el fondo del tema: no
+/// hay un color propio para esto en el diseño.
+pub fn velo(t: &Tema) -> Div {
+    let mut fondo: Hsla = t.fondo.into();
+    fondo.a = 0.72;
+    div()
+        .absolute()
+        .inset_0()
+        .occlude()
+        .flex()
+        .flex_col()
+        .items_center()
+        .bg(fondo)
+}
+
+pub fn tecla(texto: impl Into<SharedString>, t: &Tema) -> Div {
+    mono(texto)
+        .flex_none()
+        .px(px(6.))
+        .py(px(1.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(t.borde)
+        .bg(t.panel)
+        .text_size(px(11.))
+        .line_height(px(16.))
+        .text_color(t.texto_2)
+}
+
+pub fn interruptor(id: impl Into<ElementId>, activo: bool, t: &Tema) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w(px(32.))
+        .h(px(18.))
+        .flex_none()
+        .p(px(2.))
+        .rounded(px(9.))
+        .cursor_pointer()
+        .flex()
+        .when(activo, |d| d.justify_end().bg(t.acento))
+        .when(!activo, |d| d.bg(t.borde_fuerte))
+        .child(div().size(px(14.)).rounded(px(7.)).bg(t.sobre_color))
+}
+
+/// Contexto usado, con una marca en el umbral de autocompactado.
+pub fn barra_contexto(fraccion: Option<f64>, umbral: Option<f64>, t: &Tema) -> Div {
+    let f = fraccion.unwrap_or(0.).clamp(0., 1.) as f32;
+    let alto = umbral.is_some_and(|u| f64::from(f) >= u);
+    div()
+        .relative()
+        .h(px(10.))
+        .flex_none()
+        .my(px(3.))
+        .rounded(px(3.))
+        .bg(t.borde)
+        .child(div().h_full().rounded(px(3.)).w(relative(f)).bg(if alto {
+            t.espera
+        } else {
+            t.reposo
+        }))
+        .children(umbral.map(|u| {
+            div()
+                .absolute()
+                .left(relative(u as f32))
+                .top(px(-3.))
+                .w(px(2.))
+                .h(px(16.))
+                .bg(t.texto)
+        }))
+}
