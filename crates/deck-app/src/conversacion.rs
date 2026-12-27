@@ -50,11 +50,12 @@ impl Deck {
             return fila_final(p, &a, abre, &t, cx);
         };
         let texto_de = |i: usize| match a.linea.get(i) {
-            Some(
-                Entrada::Usuario { texto, .. }
-                | Entrada::Texto { texto, .. }
-                | Entrada::Pensamiento { texto, .. },
-            ) => texto.clone(),
+            Some(Entrada::Usuario { texto, .. }) => {
+                pr::comando_escrito(texto).unwrap_or_else(|| texto.clone())
+            }
+            Some(Entrada::Texto { texto, .. } | Entrada::Pensamiento { texto, .. }) => {
+                texto.clone()
+            }
             _ => String::new(),
         };
         let hora = hora_de(&fila, &a);

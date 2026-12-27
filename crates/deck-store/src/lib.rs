@@ -2,6 +2,8 @@
 //!
 //! El directorio es distinto del de la app Electron para que las dos convivan.
 
+pub mod v1;
+
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,6 +21,8 @@ pub enum ModoPestana {
     Agentes,
     /// La TUI de `claude` en un ConPTY.
     Terminal,
+    /// Solo PowerShell, sin Claude: las pestañas de otros CLI de v1.
+    Consola,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -181,6 +185,11 @@ impl Store {
 
     fn ruta(&self) -> PathBuf {
         self.dir.join(ARCHIVO)
+    }
+
+    /// Falso solo en el primer arranque.
+    pub fn existe(&self) -> bool {
+        self.ruta().exists()
     }
 
     /// Un archivo ilegible no impide arrancar: se aparta con otro nombre (para

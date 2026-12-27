@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use deck_store::v1::SnippetV1;
 use gpui::{prelude::*, *};
 use serde_json::{Value, json};
 
@@ -68,6 +69,28 @@ pub fn leer(ajustes: &Value) -> Vec<Snippet> {
     }
 }
 
+pub fn a_json(snippets: &[Snippet]) -> Value {
+    Value::Array(snippets.iter().map(Snippet::a_json).collect())
+}
+
+/// Añade los de v1 cuyo texto no esté ya, y dice cuántos.
+pub fn sumar(snippets: &mut Vec<Snippet>, de_v1: &[SnippetV1]) -> usize {
+    let antes = snippets.len();
+    for s in de_v1 {
+        let igual = |x: &Snippet| x.texto.trim() == s.texto.trim() && x.proyecto == s.proyecto;
+        if !snippets.iter().any(igual) {
+            snippets.push(Snippet {
+                id: s.id.clone(),
+                nombre: s.nombre.clone(),
+                texto: s.texto.clone(),
+                enviar: s.enviar,
+                proyecto: s.proyecto.clone(),
+            });
+        }
+    }
+    snippets.len() - antes
+}
+
 pub struct Editor {
     /// `None`: uno nuevo.
     elegido: Option<String>,
@@ -112,7 +135,7 @@ impl Deck {
         // Con algo a medio escribir no se envía: se perdería o se mezclaría.
         let libre = p.campo.read(cx).texto().trim().is_empty() && p.adjuntos.is_empty();
         let id = p.id.clone();
-        if s.enviar && libre && p.puede_escribir() {
+        if s.enviar && libre && (p.puede_escribir() || p.dormida) {
             p.campo.update(cx, |c, cx| c.poner(&s.texto, cx));
             self.enviar_mensaje(&id, cx);
         } else {
@@ -216,8 +239,7 @@ impl Deck {
     }
 
     fn persistir_snippets(&mut self) {
-        let v = self.snippets.iter().map(Snippet::a_json).collect();
-        self.ajustar("snippets", Value::Array(v));
+        self.ajustar("snippets", a_json(&self.snippets));
     }
 
     pub fn panel_snippets(&self, t: &Tema, cx: &mut Context<Self>) -> Option<Div> {
@@ -398,5 +420,24 @@ mod tests {
         assert_eq!(leer(&json!({ "snippets": v })), de_partida);
         // Borrarlos todos no los hace volver.
         assert!(leer(&json!({ "snippets": [] })).is_empty());
+    }
+
+    #[test]
+    fn los_de_v1_no_se_duplican() {
+        let v1 = |id: &str, texto: &str, proyecto: Option<&str>| SnippetV1 {
+            id: id.into(),
+            nombre: id.into(),
+            texto: texto.into(),
+            enviar: false,
+            proyecto: proyecto.map(Into::into),
+        };
+        let mut s = leer(&json!({}));
+        let nuevos = [
+            v1("a", "/compact", None),
+            v1("b", "sigue", None),
+            v1("c", "sigue", Some("c:/demo")),
+        ];
+        assert_eq!(sumar(&mut s, &nuevos), 2);
+        assert_eq!(sumar(&mut s, &nuevos), 0);
     }
 }

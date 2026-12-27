@@ -1,6 +1,7 @@
 //! Estructura de la ventana: barra de título, cuerpo, barra lateral y barra de
 //! estado.
 
+use deck_store::ModoPestana;
 use gpui::{prelude::*, *};
 
 use crate::app::{CHAT_MAX, CHAT_MIN, Capa, Deck, Panel, Pestana, Vista};
@@ -31,7 +32,12 @@ impl Render for Deck {
             // Con una pestaña a la vista el foco es siempre del campo de texto: si la raíz lo
             // aceptara, cualquier clic se lo quitaría.
             .when(
-                (self.pestanas.is_empty() || self.centro) && !self.capa_con_foco_propio(),
+                (self.pestanas.is_empty()
+                    || self.centro
+                    || self
+                        .actual()
+                        .is_some_and(|p| p.dormida && p.modo_pestana != ModoPestana::Agentes))
+                    && !self.capa_con_foco_propio(),
                 |d| d.track_focus(&self.foco),
             )
             .bg(t.fondo)
@@ -353,6 +359,15 @@ impl Deck {
         let consola = (self.panel == Some(Panel::Terminal))
             .then(|| self.panel_terminal(p, t, cx))
             .flatten();
+        if p.dormida && p.modo_pestana != ModoPestana::Agentes {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(self.pestana_dormida(p, t, cx))
+                .children(lateral)
+                .child(self.barra_lateral(a, t, cx));
+        }
         if let Some(tui) = &p.tui {
             return div()
                 .flex_1()
@@ -381,6 +396,7 @@ impl Deck {
             .max(CHAT_MIN);
 
         let centro = match a {
+            None if p.dormida => self.pestana_dormida(p, t, cx),
             None => div()
                 .flex_1()
                 .min_w_0()
@@ -502,6 +518,7 @@ impl Deck {
             }))
             .children(self.actual().map(|p| {
                 div().flex_none().child(match (&p.sesion, p.parada) {
+                    _ if p.dormida => "Sesión sin abrir",
                     (_, true) => "Sesión detenida",
                     (None, _) if p.tui.is_none() => "Retomando la sesión…",
                     _ => "Se retoma al reiniciar",

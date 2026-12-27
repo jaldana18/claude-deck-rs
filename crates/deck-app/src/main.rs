@@ -23,6 +23,7 @@ mod detalle;
 mod entrada;
 mod flujo;
 mod global;
+mod importar;
 mod markdown;
 mod ordenes;
 mod pestanas;
@@ -61,6 +62,7 @@ fn main() {
         Ok(s) => s,
         Err(e) => return eprintln!("no se pudo abrir el estado guardado: {e}"),
     };
+    let primera_vez = !store.existe();
     // Dos copias sobre los mismos datos se pisarían el estado.
     let Some(ordenes_bandeja) = bandeja::iniciar(store.dir()) else {
         return;
@@ -69,7 +71,7 @@ fn main() {
     gpui_platform::application()
         .with_assets(recursos::Recursos)
         .run(move |cx: &mut App| {
-            if let Err(e) = iniciar(store, ordenes_bandeja, carpeta, cx) {
+            if let Err(e) = iniciar(store, primera_vez, ordenes_bandeja, carpeta, cx) {
                 eprintln!("no se pudo iniciar Claude Deck: {e}");
                 cx.quit();
             }
@@ -78,6 +80,7 @@ fn main() {
 
 fn iniciar(
     store: Store,
+    primera_vez: bool,
     ordenes_bandeja: async_channel::Receiver<bandeja::DeBandeja>,
     carpeta: Option<PathBuf>,
     cx: &mut App,
@@ -105,12 +108,13 @@ fn iniciar(
         }),
         ..Default::default()
     };
-    let ventana = cx.open_window(opciones, |window, cx| {
+    let ventana = cx.open_window(opciones, move |window, cx| {
         let deck = cx.new(|cx| {
             Deck::nuevo(
                 gestor,
                 app::Arranque {
                     almacen,
+                    primera_vez,
                     apartado,
                     eventos,
                     ordenes_bandeja,

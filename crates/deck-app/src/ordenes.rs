@@ -35,6 +35,7 @@ pub enum Orden {
     Compactar,
     Autocompactado,
     ModoBandeja,
+    ImportarV1,
     Terminal,
     NuevaTerminal,
     Ramas,
@@ -115,6 +116,12 @@ pub const TABLA: &[Entrada] = &[
         Orden::ModoBandeja,
         GENERAL,
         "Al cerrar la ventana, seguir en la bandeja",
+        &[],
+    ),
+    e(
+        Orden::ImportarV1,
+        GENERAL,
+        "Importar de Claude Deck v1",
         &[],
     ),
     e(
@@ -409,6 +416,7 @@ impl Deck {
             Orden::NuevaTerminal => self.nueva_terminal(window, cx),
             Orden::CambiarModo => self.cambiar_de_modo(window, cx),
             Orden::ModoBandeja => self.alternar_bandeja(cx),
+            Orden::ImportarV1 => self.importar_v1(cx),
             Orden::Autocompactado => self.alternar_capa(Capa::Autocompactado, window, cx),
             Orden::NuevaPestana => self.pedir_carpeta(window, cx),
             Orden::CerrarPestana => self.cerrar_pestana(self.activa, window, cx),

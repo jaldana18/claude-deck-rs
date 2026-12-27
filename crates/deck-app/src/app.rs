@@ -24,6 +24,7 @@ use crate::campo::{Campo, EventoCampo};
 use crate::capas::FilaCapa;
 use crate::configuracion::Configuracion;
 use crate::consolas::Tui;
+use crate::importar::{self, PorConfirmar};
 use crate::markdown;
 use crate::presentacion::{self as pr, Fila, Linea, Tipo, Vista as Vistazo};
 use crate::ramas::{self, Repositorio};
@@ -90,6 +91,8 @@ pub enum Capa {
     Autocompactado,
     Config,
     Snippets,
+    /// La sesión que se va a abrir parece viva en otra app.
+    EnUso,
 }
 
 /// Comando con barra que anuncia el CLI.
@@ -172,6 +175,8 @@ impl Seleccion {
 /// Lo que se prepara antes de abrir la ventana.
 pub struct Arranque {
     pub almacen: Arc<Store>,
+    /// No había estado guardado: se trae lo de Claude Deck v1.
+    pub primera_vez: bool,
     /// Dónde quedó un estado ilegible, si lo había.
     pub apartado: Option<PathBuf>,
     pub eventos: Receiver<Evento>,
@@ -228,6 +233,11 @@ pub struct Pestana {
     pub consola: usize,
     /// Lo que hay que buscar en cuanto se pinte la conversación.
     pub buscar_al_conectar: Option<String>,
+    /// Restaurada sin lanzar su proceso, hasta que se abre o se le escribe.
+    pub dormida: bool,
+    /// Lo escrito con la pestaña dormida se manda en cuanto conecta.
+    pub enviar_al_conectar: bool,
+    pub modo_pestana: ModoPestana,
 
     vistos: Vistos,
     pub filas: Vec<Fila>,
@@ -308,6 +318,9 @@ impl Pestana {
             consolas: Vec::new(),
             consola: 0,
             buscar_al_conectar: None,
+            dormida: false,
+            enviar_al_conectar: false,
+            modo_pestana: g.modo,
             vistos: Vistos::default(),
             filas: Vec::new(),
             lista,
@@ -331,9 +344,19 @@ impl Pestana {
         }
     }
 
+    pub fn dormida(g: &PestanaGuardada, solo_chat: bool, cx: &mut Context<Deck>) -> Pestana {
+        Pestana {
+            dormida: true,
+            ..Pestana::nueva(g, Vista::Flujo, solo_chat, cx)
+        }
+    }
+
     pub fn estado(&self) -> (Estado, &'static str) {
         if self.error.is_some() {
             return (Estado::Error, Estado::Error.nombre());
+        }
+        if self.dormida {
+            return (Estado::EnCola, "Sin abrir");
         }
         if let Some(t) = &self.tui {
             return t.estado();
@@ -353,7 +376,7 @@ impl Pestana {
     }
 
     pub fn puede_enviar(&self, cx: &App) -> bool {
-        self.puede_escribir()
+        (self.puede_escribir() || self.dormida)
             && (!self.adjuntos.is_empty() || !self.campo.read(cx).texto().trim().is_empty())
     }
 
@@ -512,6 +535,9 @@ pub struct Deck {
     pub solo_chat_nuevas: bool,
     /// Pestaña cuyo proceso acaba de cerrarse para volver a lanzarlo.
     relanzar: Option<String>,
+    pub por_confirmar: Option<PorConfirmar>,
+    /// Sesiones que esta app cerró y cuándo: su transcript es reciente por eso.
+    pub soltadas: HashMap<String, u64>,
 }
 
 pub fn ahora_ms() -> u64 {
@@ -553,6 +579,7 @@ impl Deck {
         Arranque {
             almacen,
             apartado,
+            primera_vez,
             eventos,
             ordenes_bandeja,
         }: Arranque,
@@ -560,6 +587,9 @@ impl Deck {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let importado = primera_vez
+            .then(|| importar::al_estrenar(&gestor, &almacen))
+            .flatten();
         let estado = gestor.estado();
         let ajustes = &estado.ajustes;
         let buscador = cx.new(|cx| Campo::de_una_linea("Buscar", cx));
@@ -632,6 +662,8 @@ impl Deck {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             relanzar: None,
+            por_confirmar: None,
+            soltadas: importar::soltadas(ajustes),
             gestor,
         };
 
@@ -651,7 +683,9 @@ impl Deck {
                 .and_then(|w| w.disposicion.get("solo_chat"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            d.pestanas.push(Pestana::nueva(p, vista, solo_chat, cx));
+            let mut p = Pestana::nueva(p, vista, solo_chat, cx);
+            p.dormida = true;
+            d.pestanas.push(p);
         }
 
         d.recientes
@@ -659,13 +693,6 @@ impl Deck {
         d.escuchar(eventos, cx);
         d.escuchar_hooks(cx);
         d.podar_historiales();
-        for g in estado
-            .pestanas
-            .iter()
-            .filter(|g| g.modo == ModoPestana::Terminal)
-        {
-            d.abrir_tui(g, cx);
-        }
         d.latir(cx);
         bandeja::vestir(d.hwnd);
         bandeja::activar(ajustes.get("bandeja").and_then(Value::as_bool) == Some(true));
@@ -691,30 +718,20 @@ impl Deck {
             }
         })
         .detach();
-        d.restaurar(carpeta, window, cx);
+        // Recién importadas, v1 puede seguir abierta con ellas: no se despierta
+        // ninguna hasta que el usuario lo pida.
+        let estrenada = importado.is_some();
+        d.barra.scroll_to_item(d.activa);
+        d.aviso = d.aviso.take().or(importado);
         d.enfocar(window, cx);
+        if let Some(c) = carpeta {
+            d.abrir_carpeta(c, cx);
+            d.enfocar(window, cx);
+        } else if !estrenada && let Some(id) = d.actual().map(|p| p.id.clone()) {
+            d.despertar(&id, false, cx);
+            d.enfocar(window, cx);
+        }
         d
-    }
-
-    /// Lanzar los procesos y releer los transcripts tarda: la ventana se pinta
-    /// antes y las pestañas se conectan cuando están listas.
-    fn restaurar(&mut self, carpeta: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        let g = self.gestor.clone();
-        let tarea = cx.background_executor().spawn(async move { g.restaurar() });
-        cx.spawn_in(window, async move |this, cx| {
-            let r = tarea.await;
-            this.update_in(cx, |d, window, cx| {
-                for (id, r) in r {
-                    d.conectar(&id, r, cx);
-                }
-                if let Some(c) = carpeta {
-                    d.abrir_carpeta(c, cx);
-                    d.enfocar(window, cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
     }
 
     fn escuchar(&self, eventos: Receiver<Evento>, cx: &mut Context<Self>) {
@@ -855,6 +872,12 @@ impl Deck {
             }
         }
         self.titular(id);
+        let pendiente = self
+            .pestana_de(id)
+            .is_some_and(|p| std::mem::take(&mut p.enviar_al_conectar) && p.sesion.is_some());
+        if pendiente {
+            self.enviar_mensaje(id, cx);
+        }
         if let Some(q) = self
             .pestana_de(id)
             .and_then(|p| p.buscar_al_conectar.take())
@@ -877,6 +900,7 @@ impl Deck {
             Some(p) if !self.centro => match (self.consola_visible(), &p.tui) {
                 (Some(c), _) => c.focus_handle(cx),
                 (None, Some(t)) => t.vista.focus_handle(cx),
+                _ if p.dormida && p.modo_pestana != ModoPestana::Agentes => self.foco.clone(),
                 _ => p.campo.focus_handle(cx),
             },
             _ => self.foco.clone(),
@@ -922,6 +946,7 @@ impl Deck {
         });
         self.podar_avisos();
         self.al_abrir_panel(cx);
+        self.despertar(&id, false, cx);
         self.enfocar(window, cx);
         cx.notify();
     }
@@ -1031,8 +1056,8 @@ impl Deck {
         self.lanzar(g, cx);
     }
 
-    fn lanzar(&mut self, g: PestanaGuardada, cx: &mut Context<Self>) {
-        if g.modo == ModoPestana::Terminal {
+    pub fn lanzar(&mut self, g: PestanaGuardada, cx: &mut Context<Self>) {
+        if g.modo != ModoPestana::Agentes {
             return self.abrir_tui(&g, cx);
         }
         let id = g.id.clone();
@@ -1095,6 +1120,10 @@ impl Deck {
             .into_iter()
             .find(|g| g.id == p.id)
         {
+            // Una dormida no la tocó esta app: si es reciente, es de otra.
+            if let Some(s) = g.claude_session_id.clone().filter(|_| !p.dormida) {
+                self.soltadas.insert(s, ahora_ms());
+            }
             self.cerradas.push(g);
         }
         if let Err(e) = self.gestor.cerrar(&p.id) {
@@ -1134,6 +1163,7 @@ impl Deck {
     /// cuenta y deje el transcript completo.
     pub fn despedir(&mut self, cx: &mut Context<Self>) {
         self.guardar_historiales(true, cx);
+        self.soltar_todas();
         bandeja::activar(false);
         for p in &self.pestanas {
             if let Some(s) = &p.sesion {
@@ -1156,6 +1186,9 @@ impl Deck {
         };
         if !p.puede_enviar(cx) {
             return;
+        }
+        if p.dormida {
+            return self.despertar(&id.to_owned(), true, cx);
         }
         let texto = p.campo.update(cx, |c, cx| c.tomar(cx));
         let adjuntos = std::mem::take(&mut p.adjuntos);
@@ -1319,6 +1352,10 @@ impl Deck {
 
     pub fn elegir_modo(&mut self, modo: ModoPermisos, cx: &mut Context<Self>) {
         self.menu = None;
+        if self.actual().is_some_and(|p| p.dormida) && modo == ModoPermisos::BypassPermissions {
+            self.aviso = Some("Abre la sesión antes de quitarle los permisos".into());
+            return cx.notify();
+        }
         self.comando(Comando::CambiarModo { modo });
         if let Some(p) = self.actual_mut() {
             p.modo = modo;

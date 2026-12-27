@@ -847,6 +847,37 @@ fn es_inyectado(texto: &str) -> bool {
     ["<task-notification", "<system-reminder", "<local-command"]
         .iter()
         .any(|x| t.starts_with(x))
+        // Cambiar de modelo desde la app también deja un mensaje.
+        || comando_escrito(t).is_some_and(|c| c.starts_with("/model"))
+}
+
+/// El transcript guarda los comandos con barra envueltos en etiquetas.
+pub fn comando_escrito(texto: &str) -> Option<String> {
+    let entre =
+        |abre: &str, cierra: &str| Some(texto.split_once(abre)?.1.split_once(cierra)?.0.trim());
+    if !texto.trim_start().starts_with("<command-") {
+        return None;
+    }
+    let nombre = entre("<command-name>", "</command-name>")?;
+    let args = entre("<command-args>", "</command-args>").unwrap_or("");
+    Some(format!("{nombre} {args}").trim().to_owned())
+}
+
+#[cfg(test)]
+mod pruebas_comandos {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn los_comandos_se_leen_como_se_escribieron() {
+        let t = "<command-name>/compact</command-name>\n  <command-args>breve</command-args>";
+        assert_eq!(comando_escrito(t).as_deref(), Some("/compact breve"));
+        assert!(!es_inyectado(t));
+        assert!(es_inyectado(
+            "<command-name>/model</command-name><command-args>haiku</command-args>"
+        ));
+        assert_eq!(comando_escrito("usa <command-name>"), None);
+    }
 }
 
 /// Lo escribió el usuario: ni aviso del CLI ni salida de un comando.

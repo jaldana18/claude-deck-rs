@@ -260,6 +260,7 @@ impl Deck {
             Capa::Autocompactado => self.panel_autocompactado(t, cx)?,
             Capa::Config => self.panel_config(t, cx)?,
             Capa::Snippets => self.panel_snippets(t, cx)?,
+            Capa::EnUso => self.panel_en_uso(t, cx)?,
         };
         Some(
             velo(t)

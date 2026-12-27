@@ -91,8 +91,7 @@ impl Deck {
             self.aviso = Some(format!("Ya no existe la carpeta {}", g.cwd.display()));
             return cx.notify();
         }
-        self.abrir_guardada(g, cx);
-        self.enfocar(window, cx);
+        self.abrir_o_preguntar(g, None, window, cx);
     }
 
     fn por_uso(&self) -> Vec<usize> {
@@ -460,7 +459,7 @@ impl Deck {
             self.enfocar(window, cx);
             return cx.notify();
         }
-        self.abrir_guardada(
+        self.abrir_o_preguntar(
             PestanaGuardada {
                 titulo_manual: s.origen_titulo == deck_core::OrigenTitulo::Manual,
                 titulo: pr::acortar(&s.titulo, TITULO_MAX),
@@ -468,12 +467,10 @@ impl Deck {
                 claude_session_id: Some(s.session_id),
                 ..Default::default()
             },
+            buscar,
+            window,
             cx,
         );
-        if let Some(p) = self.actual_mut() {
-            p.buscar_al_conectar = buscar;
-        }
-        self.enfocar(window, cx);
     }
 }
 

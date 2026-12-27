@@ -31,7 +31,7 @@ impl Tui {
             EstadoTerminal::Trabajando => (Estado::Ejecutando, "Trabajando"),
             EstadoTerminal::Atencion => (Estado::EsperaPermiso, "Te necesita"),
             EstadoTerminal::Terminada => (Estado::Terminado, "Terminado"),
-            EstadoTerminal::Cerrada => (Estado::EnCola, "Claude cerrado"),
+            EstadoTerminal::Cerrada => (Estado::EnCola, "Cerrado"),
         }
     }
 }
@@ -112,6 +112,9 @@ impl Deck {
     }
 
     fn opciones_tui(&self, g: &PestanaGuardada) -> OpcionesTerminal {
+        if g.modo == ModoPestana::Consola {
+            return OpcionesTerminal::powershell(&g.cwd);
+        }
         let mut o =
             OpcionesTerminal::claude(&g.cwd, g.claude_session_id.as_deref()).de_pestana(&g.id);
         // Acaba en una línea de comandos: solo lo que lleva un nombre de modelo.
@@ -132,7 +135,9 @@ impl Deck {
     /// Lanza la TUI de una pestaña de terminal, retomando su sesión.
     pub fn abrir_tui(&mut self, g: &PestanaGuardada, cx: &mut Context<Self>) {
         // Sin los hooks la terminal funciona igual, pero no se sabe su estado.
-        if let Err(e) = deck_hooks::instalar(&g.cwd) {
+        if g.modo == ModoPestana::Terminal
+            && let Err(e) = deck_hooks::instalar(&g.cwd)
+        {
             self.aviso = Some(format!("No se pudieron instalar los hooks: {e}"));
         }
         let mut o = self.opciones_tui(g);
@@ -186,6 +191,14 @@ impl Deck {
     /// Cambia la pestaña entre el chat y la terminal, con la misma sesión.
     pub fn cambiar_de_modo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(p) = self.actual() else { return };
+        if p.modo_pestana == ModoPestana::Consola {
+            self.aviso = Some("Esta pestaña es solo una consola: no tiene conversación".into());
+            return cx.notify();
+        }
+        // Con la pregunta de «parece abierta en otra app» aún sin responder.
+        if p.dormida {
+            return;
+        }
         let ocupada = match &p.tui {
             Some(t) => t.estado == EstadoTerminal::Trabajando,
             None => p.ocupada(),
@@ -211,7 +224,7 @@ impl Deck {
         self.cerradas.pop();
         g.modo = match g.modo {
             ModoPestana::Agentes => ModoPestana::Terminal,
-            ModoPestana::Terminal => ModoPestana::Agentes,
+            _ => ModoPestana::Agentes,
         };
         self.abrir_guardada(g, cx);
         // Sigue en el mismo sitio de la barra, también al reiniciar.
@@ -544,11 +557,13 @@ impl Deck {
                             .child(nombre),
                     )
                     .child(div().flex_1())
-                    .child(
-                        boton_secundario("a-chat", "Pasar al chat", 28., t)
-                            .tooltip(pista_de("Sigue la misma sesión con la vista de agentes"))
-                            .on_click(cx.listener(|d, _, w, cx| d.cambiar_de_modo(w, cx))),
-                    ),
+                    .when(p.modo_pestana == ModoPestana::Terminal, |d| {
+                        d.child(
+                            boton_secundario("a-chat", "Pasar al chat", 28., t)
+                                .tooltip(pista_de("Sigue la misma sesión con la vista de agentes"))
+                                .on_click(cx.listener(|d, _, w, cx| d.cambiar_de_modo(w, cx))),
+                        )
+                    }),
             )
             .child(div().flex_1().min_h_0().child(tui.vista.clone()))
     }
