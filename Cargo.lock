@@ -903,7 +903,9 @@ dependencies = [
  "deck-store",
  "gpui",
  "gpui_platform",
+ "memchr",
  "pulldown-cmark",
+ "regex",
  "serde_json",
  "unicode-segmentation",
 ]

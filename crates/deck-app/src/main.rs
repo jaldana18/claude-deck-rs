@@ -23,6 +23,7 @@ mod markdown;
 mod ordenes;
 mod pestanas;
 mod presentacion;
+mod rastreo;
 mod recursos;
 mod resaltado;
 mod salud;

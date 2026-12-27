@@ -34,6 +34,8 @@ pub enum FilaCapa {
     Pestana(usize),
     /// Índice en `Deck::sesiones`.
     Sesion(usize),
+    /// Índice en `Rastreo::hallazgos`.
+    Hallazgo(usize),
 }
 
 impl FilaCapa {
@@ -87,26 +89,40 @@ impl Deck {
                     Ok(s) => d.sesiones = Rc::new(s),
                     Err(e) => d.aviso = Some(format!("No se pudieron leer las sesiones: {e}")),
                 }
-                // La lista llega tarde: no se le quita la elección a quien ya
-                // se estaba moviendo por ella.
-                let antes = d.filas_capa.get(d.elegida).cloned();
-                d.rehacer_capa(cx);
-                if let Some(i) = antes.and_then(|f| d.filas_capa.iter().position(|x| *x == f)) {
-                    d.elegida = i;
-                }
+                d.rastrear(cx);
+                d.rehacer_capa_en_su_sitio(cx);
             })
             .ok();
         })
         .detach();
     }
 
+    /// Para lo que llega tarde: no se le quita la elección a quien ya se estaba
+    /// moviendo por la lista.
+    pub fn rehacer_capa_en_su_sitio(&mut self, cx: &mut Context<Self>) {
+        let primera = self.filas_capa.iter().position(FilaCapa::elegible);
+        let antes = self
+            .filas_capa
+            .get(self.elegida)
+            .filter(|_| primera != Some(self.elegida))
+            .cloned();
+        let deslizado = self.lista_capa.0.borrow().base_handle.offset();
+        self.rehacer_capa(cx);
+        if let Some(i) = antes.and_then(|f| self.filas_capa.iter().position(|x| *x == f)) {
+            self.elegida = i;
+            self.lista_capa.0.borrow_mut().deferred_scroll_to_item = None;
+            self.lista_capa.0.borrow().base_handle.set_offset(deslizado);
+        }
+    }
+
     pub fn rehacer_capa(&mut self, cx: &mut Context<Self>) {
         let q = pr::plano(self.buscador.read(cx).texto());
-        let filas = match self.capa {
+        let mut filas = match self.capa {
             Some(Capa::Paleta) => self.filas_paleta(&q),
             Some(Capa::Sesiones) => filas_sesiones(&self.sesiones, &q),
             _ => Vec::new(),
         };
+        filas.extend(self.filas_rastreo());
         self.elegida = filas.iter().position(FilaCapa::elegible).unwrap_or(0);
         self.filas_capa = Rc::new(filas);
         self.lista_capa.scroll_to_item(0, ScrollStrategy::Top);
@@ -159,6 +175,22 @@ impl Deck {
         r
     }
 
+    fn filas_rastreo(&self) -> Vec<FilaCapa> {
+        let mut r: Vec<_> = (0..self.rastreo.hallazgos.len())
+            .map(FilaCapa::Hallazgo)
+            .collect();
+        if !r.is_empty() {
+            let titulo = "Dicho en las conversaciones".to_owned();
+            r.insert(0, FilaCapa::Grupo(titulo, String::new()));
+        }
+        r
+    }
+
+    fn sesion_hallada(&self, n: usize) -> Option<usize> {
+        let id = &self.rastreo.hallazgos.get(n)?.session_id;
+        self.sesiones.iter().position(|s| s.session_id == *id)
+    }
+
     pub fn mover_en_capa(&mut self, n: i32, cx: &mut Context<Self>) {
         let total = self.filas_capa.len() as i32;
         let mut i = self.elegida as i32;
@@ -184,7 +216,13 @@ impl Deck {
                 self.capa = None;
                 self.elegir_pestana(i, window, cx)
             }
-            FilaCapa::Sesion(k) => self.abrir_sesion(k, window, cx),
+            FilaCapa::Sesion(k) => self.abrir_sesion(k, None, window, cx),
+            FilaCapa::Hallazgo(n) => {
+                if let Some(k) = self.sesion_hallada(n) {
+                    let q = self.buscador.read(cx).texto().trim().to_owned();
+                    self.abrir_sesion(k, Some(q), window, cx)
+                }
+            }
             FilaCapa::Orden(o) => {
                 self.capa = None;
                 self.enfocar(window, cx);
@@ -230,11 +268,17 @@ impl Deck {
         let sesiones = capa == Capa::Sesiones;
         let pie = match (sesiones, self.cargando_sesiones) {
             (_, true) => "Leyendo las sesiones del disco…".to_owned(),
+            _ if self.rastreo.buscando => format!(
+                "Buscando en las conversaciones: {} de {}",
+                self.rastreo.revisadas, self.rastreo.total
+            ),
             (true, _) => plural(self.sesiones.len(), "sesión", "sesiones"),
             _ => String::new(),
         };
         let vacio = if self.cargando_sesiones {
             "Leyendo las sesiones…"
+        } else if self.rastreo.buscando {
+            "Buscando en las conversaciones…"
         } else {
             "Nada coincide con la búsqueda"
         };
@@ -381,6 +425,52 @@ impl Deck {
                     .child(principal(p.titulo.clone()))
                     .child(nota(carpeta(p)))
                     .child(nota(nombre.into()).text_color(t.estado(e)))
+            }
+            FilaCapa::Hallazgo(n) => {
+                let (Some(h), Some(s)) = (
+                    self.rastreo.hallazgos.get(*n),
+                    self.sesion_hallada(*n).and_then(|k| self.sesiones.get(k)),
+                ) else {
+                    return div().into_any_element();
+                };
+                let marca = HighlightStyle {
+                    color: Some(t.texto.into()),
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    ..Default::default()
+                };
+                fila.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .line_height(px(17.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(if s.titulo.is_empty() {
+                                    "Sin título".into()
+                                } else {
+                                    s.titulo.clone()
+                                }),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(texto::META.0))
+                                .line_height(px(15.))
+                                .text_color(t.texto_2)
+                                .child(
+                                    StyledText::new(h.fragmento.clone())
+                                        .with_highlights([(h.marca.clone(), marca)]),
+                                ),
+                        ),
+                )
+                .child(nota(proyecto(s)))
+                .child(
+                    nota(pr::hace(s.modificada_ms, ahora_ms()))
+                        .w(px(96.))
+                        .text_right(),
+                )
             }
             FilaCapa::Sesion(k) => {
                 let Some(s) = self.sesiones.get(*k) else {

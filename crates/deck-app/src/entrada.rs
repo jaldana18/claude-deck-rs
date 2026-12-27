@@ -17,7 +17,7 @@ const SUGERENCIAS_MAX: usize = 8;
 const ARCHIVOS_MAX: usize = 20_000;
 
 impl Deck {
-    fn pestana_de(&mut self, id: &str) -> Option<&mut Pestana> {
+    pub fn pestana_de(&mut self, id: &str) -> Option<&mut Pestana> {
         self.pestanas.iter_mut().find(|p| p.id == id)
     }
 
@@ -184,23 +184,35 @@ impl Deck {
             b.campo.update(cx, |c, cx| c.seleccionar_todo(cx));
             return window.focus(&foco, cx);
         }
+        let id = p.id.clone();
+        self.poner_busqueda(&id, "", cx);
+        if let Some(b) = self.actual().and_then(|p| p.busqueda.as_ref()) {
+            window.focus(&b.campo.focus_handle(cx), cx);
+        }
+    }
+
+    pub fn poner_busqueda(&mut self, id: &str, texto: &str, cx: &mut Context<Self>) {
+        let id = id.to_owned();
         let campo = cx.new(|cx| Campo::de_una_linea("Buscar en esta conversación", cx));
         campo.update(cx, |c, _| c.con_lista(true));
-        let id = p.id.clone();
+        let de = id.clone();
         cx.subscribe(&campo, move |d: &mut Deck, _, e, cx| match e {
-            EventoCampo::Cambio => d.buscar(&id, cx),
-            EventoCampo::Mover(n) => d.mover_busqueda(&id, *n, cx),
+            EventoCampo::Cambio => d.buscar(&de, cx),
+            EventoCampo::Mover(n) => d.mover_busqueda(&de, *n, cx),
             // Enter va hacia atrás: se empieza por lo más reciente.
-            EventoCampo::Elegir => d.mover_busqueda(&id, -1, cx),
+            EventoCampo::Elegir => d.mover_busqueda(&de, -1, cx),
             _ => {}
         })
         .detach();
-        window.focus(&campo.focus_handle(cx), cx);
+        let Some(p) = self.pestana_de(&id) else {
+            return;
+        };
         p.busqueda = Some(Busqueda {
-            campo,
+            campo: campo.clone(),
             filas: Vec::new(),
             actual: 0,
         });
+        campo.update(cx, |c, cx| c.poner(texto, cx));
         cx.notify();
     }
 
@@ -224,7 +236,7 @@ impl Deck {
                     };
                     match a.linea.get(*n) {
                         Some(Entrada::Usuario { texto, .. } | Entrada::Texto { texto, .. }) => {
-                            pr::plano(texto).contains(&q)
+                            pr::coincide(texto, &q)
                         }
                         _ => false,
                     }

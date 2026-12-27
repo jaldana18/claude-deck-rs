@@ -405,7 +405,14 @@ impl Deck {
     }
 
     /// Va a la pestaña que ya tiene la sesión o abre una que la retoma.
-    pub fn abrir_sesion(&mut self, k: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Con `buscar`, la conversación se abre por la última vez que se dijo.
+    pub fn abrir_sesion(
+        &mut self,
+        k: usize,
+        buscar: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(s) = self.sesiones.get(k).cloned() else {
             return;
         };
@@ -415,7 +422,12 @@ impl Deck {
             .and_then(|id| self.pestanas.iter().position(|p| p.id == id));
         self.capa = None;
         if let Some(i) = abierta {
-            return self.elegir_pestana(i, window, cx);
+            self.elegir_pestana(i, window, cx);
+            if let Some(q) = buscar {
+                let id = self.pestanas[i].id.clone();
+                self.poner_busqueda(&id, &q, cx);
+            }
+            return;
         }
         if !s.cwd.is_dir() {
             self.aviso = Some(format!(
@@ -435,6 +447,9 @@ impl Deck {
             },
             cx,
         );
+        if let Some(p) = self.actual_mut() {
+            p.buscar_al_conectar = buscar;
+        }
         self.enfocar(window, cx);
     }
 }

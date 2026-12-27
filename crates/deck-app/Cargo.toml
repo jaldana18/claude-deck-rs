@@ -21,3 +21,5 @@ pulldown-cmark = { version = "0.13", default-features = false }
 serde_json.workspace = true
 async-channel.workspace = true
 unicode-segmentation = "1"
+regex = "1"
+memchr = "2"

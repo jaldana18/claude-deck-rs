@@ -20,6 +20,7 @@ use crate::campo::{Campo, EventoCampo};
 use crate::capas::FilaCapa;
 use crate::markdown;
 use crate::presentacion::{self as pr, Fila, Linea, Tipo, Vista as Vistazo};
+use crate::rastreo::Rastreo;
 use crate::sucesos::{self, Clase, Suceso, Vistos};
 use crate::tema::{Estado, Tema};
 
@@ -186,6 +187,8 @@ pub struct Pestana {
     pub borrador: String,
     pub adjuntos: Vec<Adjunto>,
     pub busqueda: Option<Busqueda>,
+    /// Lo que hay que buscar en cuanto se pinte la conversación.
+    pub buscar_al_conectar: Option<String>,
 
     vistos: Vistos,
     pub filas: Vec<Fila>,
@@ -259,6 +262,7 @@ impl Pestana {
             borrador: String::new(),
             adjuntos: Vec::new(),
             busqueda: None,
+            buscar_al_conectar: None,
             vistos: Vistos::default(),
             filas: Vec::new(),
             lista,
@@ -429,6 +433,7 @@ pub struct Deck {
     pub lista_capa: UniformListScrollHandle,
     pub sesiones: Rc<Vec<SesionEnDisco>>,
     pub cargando_sesiones: bool,
+    pub rastreo: Rastreo,
 
     /// Ids de pestaña, de la usada más recientemente a la que menos.
     pub recientes: Vec<String>,
@@ -483,7 +488,10 @@ impl Deck {
         let buscador = cx.new(|cx| Campo::de_una_linea("Buscar", cx));
         buscador.update(cx, |c, _| c.con_lista(true));
         cx.subscribe_in(&buscador, window, |d, _, e, window, cx| match e {
-            EventoCampo::Cambio => d.rehacer_capa(cx),
+            EventoCampo::Cambio => {
+                d.rastrear(cx);
+                d.rehacer_capa(cx)
+            }
             EventoCampo::Mover(n) => d.mover_en_capa(*n, cx),
             EventoCampo::Elegir => d.elegir_en_capa(d.elegida, window, cx),
             _ => {}
@@ -521,6 +529,7 @@ impl Deck {
             lista_capa: UniformListScrollHandle::new(),
             sesiones: Rc::default(),
             cargando_sesiones: false,
+            rastreo: Rastreo::default(),
             recientes: Vec::new(),
             cambiador: None,
             cerradas: Vec::new(),
@@ -714,6 +723,12 @@ impl Deck {
             }
         }
         self.titular(id);
+        if let Some(q) = self
+            .pestana_de(id)
+            .and_then(|p| p.buscar_al_conectar.take())
+        {
+            self.poner_busqueda(id, &q, cx);
+        }
         cx.notify();
     }
 
