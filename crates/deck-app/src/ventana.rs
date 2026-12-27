@@ -345,7 +345,7 @@ impl Deck {
             .flex_1()
             .min_h_0()
             .flex()
-            .child(self.chat(p, a, chat, t, cx))
+            .child(self.chat(p, a, chat, t, window, cx))
             .child(
                 div()
                     .id("divisor")

@@ -5,8 +5,9 @@ use std::ops::Range;
 use gpui::{prelude::*, *};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
+use crate::componentes::icono;
 use crate::presentacion::limpiar;
-use crate::tema::{Tema, codigo, fuente};
+use crate::tema::{Tema, codigo, fuente, texto};
 
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct Rico {
@@ -27,13 +28,17 @@ enum Marca {
 pub enum Bloque {
     Parrafo {
         rico: Rico,
-        titulo: bool,
+        /// 0 si no es encabezado; 1 a 6 si lo es.
+        titulo: u8,
         /// Nivel de lista y viñeta (`•`, `1.`).
         nivel: usize,
         vineta: Option<String>,
         cita: bool,
     },
-    Codigo(String),
+    Codigo {
+        lenguaje: String,
+        texto: String,
+    },
     Tabla(Vec<Vec<Rico>>),
     Regla,
 }
@@ -47,7 +52,7 @@ pub fn interpretar(md: &str) -> Vec<Bloque> {
     let mut listas: Vec<Option<u64>> = Vec::new();
     let mut vineta: Option<String> = None;
     let mut citas = 0usize;
-    let mut en_codigo: Option<String> = None;
+    let mut en_codigo: Option<(String, String)> = None;
     let mut tabla: Option<Vec<Vec<Rico>>> = None;
 
     macro_rules! cerrar {
@@ -74,7 +79,7 @@ pub fn interpretar(md: &str) -> Vec<Bloque> {
                     abiertas.push((rico.texto.len(), Marca::Enlace(dest_url.to_string())))
                 }
                 Tag::List(n) => {
-                    cerrar!(false);
+                    cerrar!(0);
                     listas.push(n);
                 }
                 Tag::Item => {
@@ -88,10 +93,14 @@ pub fn interpretar(md: &str) -> Vec<Bloque> {
                 }
                 Tag::BlockQuote(_) => citas += 1,
                 Tag::CodeBlock(k) => {
-                    cerrar!(false);
-                    // El lenguaje no se muestra: el bloque no resalta sintaxis.
-                    let (CodeBlockKind::Fenced(_) | CodeBlockKind::Indented) = k;
-                    en_codigo = Some(String::new());
+                    cerrar!(0);
+                    let lenguaje = match k {
+                        CodeBlockKind::Fenced(l) => {
+                            l.split([' ', ',']).next().unwrap_or_default().to_owned()
+                        }
+                        CodeBlockKind::Indented => String::new(),
+                    };
+                    en_codigo = Some((lenguaje, String::new()));
                 }
                 Tag::Table(_) => tabla = Some(Vec::new()),
                 Tag::TableHead | Tag::TableRow => {
@@ -107,15 +116,18 @@ pub fn interpretar(md: &str) -> Vec<Bloque> {
                         rico.marcas.push((ini..rico.texto.len(), m));
                     }
                 }
-                TagEnd::Paragraph | TagEnd::Item => cerrar!(false),
-                TagEnd::Heading(_) => cerrar!(true),
+                TagEnd::Paragraph | TagEnd::Item => cerrar!(0),
+                TagEnd::Heading(n) => cerrar!(n as u8),
                 TagEnd::List(_) => {
                     listas.pop();
                 }
                 TagEnd::BlockQuote(_) => citas = citas.saturating_sub(1),
                 TagEnd::CodeBlock => {
-                    if let Some(c) = en_codigo.take() {
-                        r.push(Bloque::Codigo(limpiar(c.trim_end())));
+                    if let Some((lenguaje, c)) = en_codigo.take() {
+                        r.push(Bloque::Codigo {
+                            lenguaje,
+                            texto: limpiar(c.trim_end()),
+                        });
                     }
                 }
                 TagEnd::TableCell => {
@@ -127,7 +139,7 @@ pub fn interpretar(md: &str) -> Vec<Bloque> {
                 _ => {}
             },
             Event::Text(s) => match &mut en_codigo {
-                Some(c) => c.push_str(&s),
+                Some((_, c)) => c.push_str(&s),
                 None => rico.texto.push_str(&s),
             },
             Event::Code(s) => {
@@ -145,7 +157,7 @@ pub fn interpretar(md: &str) -> Vec<Bloque> {
             _ => {}
         }
     }
-    cerrar!(false);
+    cerrar!(0);
     r
 }
 
@@ -181,7 +193,7 @@ impl Rico {
                                 ..Default::default()
                             })
                         }
-                        Marca::Codigo => {}
+                        Marca::Codigo => h.background_color = Some(t.hundido.into()),
                         Marca::Enlace(_) => {
                             h.color = Some(t.acento.into());
                             h.underline = Some(UnderlineStyle {
@@ -251,12 +263,24 @@ pub fn pintar(id: &str, bloques: &[Bloque], t: &Tema) -> Div {
                 })
                 .when(*nivel > 0 && i > 0, |d| d.mt(px(-5.)))
                 .when(*cita, |d| {
-                    d.pl(px(10.))
+                    d.pl(px(12.))
+                        .py(px(2.))
                         .border_l_2()
-                        .border_color(t.borde)
+                        .border_color(t.borde_fuerte)
                         .text_color(t.texto_2)
                 })
-                .when(*titulo, |d| d.font_weight(FontWeight::SEMIBOLD).mb(px(-8.)))
+                .when(*titulo > 0, |d| {
+                    let (tamano, alto, _) = match titulo {
+                        1 => texto::TITULO_1,
+                        2 => texto::TITULO_2,
+                        _ => texto::TITULO_3,
+                    };
+                    d.font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(tamano))
+                        .line_height(px(alto))
+                        .when(i > 0, |d| d.mt(px(8.)))
+                        .mb(px(-4.))
+                })
                 .children(vineta.clone().map(|v| {
                     div()
                         .flex_none()
@@ -266,19 +290,67 @@ pub fn pintar(id: &str, bloques: &[Bloque], t: &Tema) -> Div {
                 }))
                 .child(div().flex_1().min_w_0().child(rico.pintar(id(0), t)))
                 .into_any_element(),
-            Bloque::Codigo(c) => div()
-                .id(id(0))
-                .overflow_x_scroll()
-                .rounded(px(7.))
-                .bg(t.codigo_fondo)
-                .text_color(rgb(codigo::TEXTO))
-                .font_family(fuente::CODIGO)
-                .text_size(px(12.))
-                .line_height(px(19.))
-                .px(px(12.))
-                .py(px(9.))
-                .child(div().whitespace_nowrap().child(c.clone()))
-                .into_any_element(),
+            Bloque::Codigo { lenguaje, texto: c } => {
+                let copia = c.clone();
+                div()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(t.codigo_borde)
+                    .bg(t.codigo_fondo)
+                    .font_family(fuente::CODIGO)
+                    .text_size(px(12.))
+                    .line_height(px(19.))
+                    .text_color(rgb(codigo::TEXTO))
+                    .child(
+                        div()
+                            .h(px(28.))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .pl(px(12.))
+                            .pr(px(4.))
+                            .rounded_t(px(7.))
+                            .border_b_1()
+                            .border_color(t.codigo_borde)
+                            .bg(t.codigo_barra)
+                            .text_size(px(11.))
+                            .text_color(rgb(codigo::TEXTO_2))
+                            .child(if lenguaje.is_empty() {
+                                "texto".to_owned()
+                            } else {
+                                lenguaje.clone()
+                            })
+                            .child(
+                                div()
+                                    .id(id(1))
+                                    .h(px(20.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .px(px(8.))
+                                    .rounded(px(5.))
+                                    .cursor_pointer()
+                                    .font_family(fuente::INTERFAZ)
+                                    .hover(|s| s.text_color(rgb(codigo::TEXTO)))
+                                    .child(icono("ui/copiar.svg", 11., rgb(codigo::TEXTO_2)))
+                                    .child("Copiar")
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copia.clone(),
+                                        ))
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(id(0))
+                            .overflow_x_scroll()
+                            .px(px(12.))
+                            .py(px(9.))
+                            .child(div().whitespace_nowrap().child(c.clone())),
+                    )
+                    .into_any_element()
+            }
             Bloque::Tabla(filas) => {
                 let mut d = div()
                     .flex()
@@ -286,13 +358,18 @@ pub fn pintar(id: &str, bloques: &[Bloque], t: &Tema) -> Div {
                     .border_1()
                     .border_color(t.borde)
                     .rounded(px(8.))
+                    .bg(t.superficie)
                     .text_size(px(13.))
                     .line_height(px(19.));
                 for (f, celdas) in filas.iter().enumerate() {
                     d = d.child(
                         div()
                             .flex()
-                            .when(f == 0, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .when(f == 0, |d| {
+                                d.font_weight(FontWeight::SEMIBOLD)
+                                    .bg(t.panel)
+                                    .rounded_t(px(7.))
+                            })
                             .when(f > 0, |d| d.border_t_1().border_color(t.borde_suave))
                             .children(celdas.iter().enumerate().map(|(c, x)| {
                                 div()
@@ -322,9 +399,15 @@ mod tests {
     fn parrafos_listas_y_codigo() {
         let b = interpretar("# T\n\nHola **a `b`**\n\n1. uno\n2. dos\n\n```rs\nx\n```\n");
         assert_eq!(b.len(), 5);
-        assert!(matches!(&b[0], Bloque::Parrafo { titulo: true, .. }));
+        assert!(matches!(&b[0], Bloque::Parrafo { titulo: 1, .. }));
         assert!(matches!(&b[2], Bloque::Parrafo { vineta: Some(v), nivel: 1, .. } if v == "1."));
-        assert_eq!(b[4], Bloque::Codigo("x".into()));
+        assert_eq!(
+            b[4],
+            Bloque::Codigo {
+                lenguaje: "rs".into(),
+                texto: "x".into()
+            }
+        );
     }
 
     #[test]

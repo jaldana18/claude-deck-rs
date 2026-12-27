@@ -283,6 +283,15 @@ impl Pestana {
             let n = self.filas.len();
             self.lista.remeasure_items(n..n + 1);
         }
+        // Una llamada cambia de alto al fallar, al plegarse su grupo o al salir
+        // de la memoria, y eso solo le pasa a las recientes.
+        if lista || cambios.iter().any(|c| matches!(c, Cambio::Tarjeta(_))) {
+            for i in self.filas.len().saturating_sub(40)..self.filas.len() {
+                if matches!(self.filas[i], Fila::Herramientas(_)) {
+                    self.lista.remeasure_items(i..i + 1);
+                }
+            }
+        }
     }
 }
 

@@ -290,22 +290,3 @@ impl Deck {
             .on_click(cx.listener(move |d, _, _, cx| d.abrir_agente(Some(id.clone()), cx)))
     }
 }
-
-fn avance(hechos: usize, total: usize, t: &Tema) -> Div {
-    // Con muchos agentes los segmentos serían invisibles: pasan a ser
-    // proporcionales.
-    let n = total.min(14);
-    let llenos = hechos * n / total.max(1);
-    div()
-        .w(px(64.))
-        .flex_none()
-        .flex()
-        .gap(px(2.))
-        .children((0..n).map(|i| {
-            div().flex_1().h(px(6.)).rounded(px(1.)).bg(if i < llenos {
-                t.terminado
-            } else {
-                t.borde
-            })
-        }))
-}

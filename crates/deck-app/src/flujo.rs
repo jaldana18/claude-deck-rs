@@ -1030,18 +1030,19 @@ impl Deck {
             )
             .child(
                 div()
-                    .h(px(48.))
+                    .id("llamadas-visibles")
+                    .h(px(38.))
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(px(8.))
                     .px(px(18.))
-                    .border_t_1()
-                    .border_color(t.borde)
-                    .bg(t.fondo)
                     .text_size(px(12.))
                     .text_color(t.texto_2)
-                    .child("Ver las últimas")
+                    .tooltip(pista_de(
+                        "Se guardan como máximo 8 llamadas por agente; las más antiguas se descartan",
+                    ))
+                    .child("Llamadas visibles por agente")
                     .child({
                         let deck = cx.weak_entity();
                         segmentos(
@@ -1053,9 +1054,7 @@ impl Deck {
                                 deck.update(cx, |d, cx| d.elegir_ultimas(n, cx)).ok();
                             },
                         )
-                    })
-                    .child(div().flex_1())
-                    .child("Las anteriores se borran de la memoria"),
+                    }),
             )
     }
 

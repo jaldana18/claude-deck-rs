@@ -129,6 +129,13 @@ impl Campo {
         &self.texto
     }
 
+    pub fn poner(&mut self, texto: &str, cx: &mut Context<Self>) {
+        self.tomar(cx);
+        self.texto = texto.to_owned();
+        self.mover(self.texto.len(), cx);
+        cx.emit(EventoCampo::Cambio);
+    }
+
     pub fn tomar(&mut self, cx: &mut Context<Self>) -> String {
         self.seleccion = 0..0;
         self.invertida = false;

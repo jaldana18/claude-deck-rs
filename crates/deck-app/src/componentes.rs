@@ -142,8 +142,9 @@ impl Render for Pista {
             .py(px(4.))
             .rounded(px(6.))
             .border_1()
-            .border_color(t.borde)
+            .border_color(t.borde_fuerte)
             .bg(t.superficie)
+            .shadow_md()
             .text_color(t.texto)
             .font_family(fuente::INTERFAZ)
             .text_size(px(12.))
@@ -299,4 +300,32 @@ pub fn mas_menos(mas: usize, menos: usize, t: &Tema) -> Div {
         .text_size(px(12.))
         .child(div().text_color(t.terminado).child(format!("+{mas}")))
         .child(div().text_color(t.error).child(format!("-{menos}")))
+}
+
+/// Cuántos terminaron, en segmentos.
+pub fn avance(hechos: usize, total: usize, t: &Tema) -> Div {
+    // Con muchos agentes los segmentos serían invisibles: pasan a ser
+    // proporcionales.
+    let n = total.min(14);
+    let llenos = hechos * n / total.max(1);
+    div()
+        .w(px(64.))
+        .flex_none()
+        .flex()
+        .gap(px(2.))
+        .children((0..n).map(|i| {
+            div().flex_1().h(px(6.)).rounded(px(1.)).bg(if i < llenos {
+                t.terminado
+            } else {
+                t.borde
+            })
+        }))
+}
+
+pub fn flecha(abierto: bool) -> &'static str {
+    if abierto {
+        "ui/abajo.svg"
+    } else {
+        "ui/derecha.svg"
+    }
 }

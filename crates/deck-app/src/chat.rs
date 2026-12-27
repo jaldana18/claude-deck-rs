@@ -1,16 +1,13 @@
 //! Columna del chat: conversación, permisos pendientes y campo de texto.
 
-use std::rc::Rc;
-
 use claude_protocol::ModoPermisos;
-use deck_core::{Actividad, Decision, Entrada, EstadoAgente, PRINCIPAL, Permiso};
+use deck_core::{Actividad, Decision, Permiso};
 use gpui::{prelude::*, *};
 use serde_json::Value;
 
 use crate::app::{Deck, Menu, Pestana};
 use crate::componentes::*;
-use crate::markdown;
-use crate::presentacion::{self as pr, Fila, Tipo};
+use crate::presentacion::{self as pr, Tipo};
 use crate::tema::{Estado, Tema, codigo};
 
 const MODOS: [(ModoPermisos, &str, &str); 4] = [
@@ -50,6 +47,7 @@ impl Deck {
         a: Option<&Actividad>,
         ancho: f32,
         t: &Tema,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let titulo = a
@@ -68,30 +66,36 @@ impl Deck {
                     .flex_none()
                     .flex()
                     .items_center()
+                    .gap(px(12.))
                     .px(px(24.))
-                    .text_size(px(16.))
-                    .line_height(px(22.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(div().min_w_0().truncate().child(titulo)),
+                    .border_b_1()
+                    .border_color(t.borde_suave)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(16.))
+                            .line_height(px(22.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(titulo),
+                    )
+                    .children(a.map(|a| a.salud.turnos).filter(|n| *n > 0).map(|n| {
+                        mono(pr::plural(n as usize, "turno", "turnos"))
+                            .flex_none()
+                            .text_size(px(12.))
+                            .text_color(t.texto_2)
+                    })),
             )
             .child(div().flex_1().min_h_0().child(if vacio {
-                div()
-                    .px(px(24.))
-                    .pt(px(6.))
-                    .text_size(px(14.))
-                    .line_height(px(22.))
-                    .text_color(t.texto_2)
-                    .child(format!(
-                        "Escribe abajo para empezar a trabajar en {}.",
-                        p.titulo
-                    ))
-                    .into_any_element()
+                self.chat_vacio(p, t, cx).into_any_element()
             } else {
                 list(
                     p.lista.clone(),
                     cx.processor(|d: &mut Deck, i: usize, _, cx| d.fila_chat(i, cx)),
                 )
                 .size_full()
+                .pt(px(16.))
                 .into_any_element()
             }))
             .child(
@@ -108,274 +112,8 @@ impl Deck {
                         let primero = a.permisos.first()?;
                         Some(self.permiso(p, a, primero, a.permisos.len() - 1, t, cx))
                     }))
-                    .child(self.compositor(p, a, t, cx)),
+                    .child(self.compositor(p, a, t, window, cx)),
             )
-    }
-
-    /// Se llama durante el maquetado, ya sin el candado que tomó `render`.
-    fn fila_chat(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
-        let t = *cx.global::<Tema>();
-        let Some(p) = self.actual_mut() else {
-            return div().into_any_element();
-        };
-        let Some(sesion) = p.sesion.clone() else {
-            return div().into_any_element();
-        };
-        let a = sesion.actividad();
-        let Some(fila) = p.filas.get(i).cloned() else {
-            return self.fila_final(&a, &t, cx);
-        };
-        let texto_de = |i: usize| match a.linea.get(i) {
-            Some(
-                Entrada::Usuario { texto, .. }
-                | Entrada::Texto { texto, .. }
-                | Entrada::Pensamiento { texto, .. },
-            ) => texto.clone(),
-            _ => String::new(),
-        };
-        let caja = div().w_full().px(px(24.)).pb(px(18.));
-        match fila {
-            Fila::Usuario(n) => caja
-                .flex()
-                .justify_end()
-                .child(
-                    div()
-                        .max_w(relative(0.88))
-                        .min_w_0()
-                        .px(px(13.))
-                        .py(px(9.))
-                        .rounded(px(10.))
-                        .bg(t.hundido)
-                        .text_size(px(14.))
-                        .line_height(px(21.))
-                        .child(pr::acortar(&pr::limpiar(&texto_de(n)), 8000)),
-                )
-                .into_any_element(),
-            Fila::Texto(n) => {
-                let bloques =
-                    p.md.entry(n)
-                        .or_insert_with(|| Rc::new(markdown::interpretar(&texto_de(n))))
-                        .clone();
-                let grupo = SharedString::from(format!("msj-{n}"));
-                caja.relative()
-                    .group(grupo.clone())
-                    .child(markdown::pintar(&format!("md-{n}"), &bloques, &t))
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .right(px(20.))
-                            .invisible()
-                            .group_hover(grupo, |s| s.visible())
-                            .child(
-                                boton_icono(("copiar", n), "ui/copiar.svg", 13., "Copiar", &t)
-                                    .size(px(20.))
-                                    .bg(t.fondo)
-                                    .on_click(cx.listener(move |d, _, _, cx| {
-                                        let s = d.actual().and_then(|p| p.sesion.clone());
-                                        if let Some(s) = s
-                                            && let Some(Entrada::Texto { texto, .. }) =
-                                                s.actividad().linea.get(n)
-                                        {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                texto.clone(),
-                                            ));
-                                        }
-                                    })),
-                            ),
-                    )
-                    .into_any_element()
-            }
-            Fila::Pensamiento(n) => {
-                let abierto = p.razonamientos.contains(&n);
-                caja.child(
-                    div()
-                        .id(("razonamiento", n))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .cursor_pointer()
-                        .text_size(px(12.))
-                        .text_color(t.texto_2)
-                        .child(icono(Estado::Pensando.icono(), 12., t.pensando))
-                        .child("Razonamiento")
-                        .child(icono(flecha(abierto), 9., t.texto_2))
-                        .on_click(cx.listener(move |d, _, _, cx| {
-                            if let Some(p) = d.actual_mut() {
-                                if !p.razonamientos.remove(&n) {
-                                    p.razonamientos.insert(n);
-                                }
-                                p.lista.remeasure_items(i..i + 1);
-                            }
-                            cx.notify();
-                        })),
-                )
-                .when(abierto, |d| {
-                    d.child(
-                        div()
-                            .mt(px(6.))
-                            .px(px(12.))
-                            .py(px(8.))
-                            .rounded(px(8.))
-                            .bg(t.pensando_suave)
-                            .line_height(px(19.))
-                            .child(texto_de(n)),
-                    )
-                })
-                .into_any_element()
-            }
-            Fila::Compactacion(_) => caja
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .text_size(px(12.))
-                .text_color(t.texto_2)
-                .child(div().flex_1().h(px(1.)).bg(t.borde))
-                .child("Contexto compactado")
-                .child(div().flex_1().h(px(1.)).bg(t.borde))
-                .into_any_element(),
-            Fila::Corte => caja
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .text_size(px(12.))
-                .text_color(t.texto_2)
-                .child(icono(Estado::EnCola.icono(), 14., t.reposo))
-                .child("Detuviste el turno")
-                .into_any_element(),
-            Fila::Fallo(n) => {
-                // El CLI usa `error_during_execution` tanto si falla como si se
-                // interrumpe, así que el texto no afirma cuál de las dos fue.
-                let (ruta, color, texto) = match a.linea.get(n) {
-                    Some(Entrada::FinTurno { resumen, .. })
-                        if resumen.subtipo == "error_during_execution" =>
-                    {
-                        (
-                            Estado::EnCola.icono(),
-                            t.reposo,
-                            "El turno se cortó antes de terminar".to_owned(),
-                        )
-                    }
-                    Some(Entrada::FinTurno { resumen, .. }) => (
-                        Estado::Error.icono(),
-                        t.error,
-                        match resumen.subtipo.as_str() {
-                            "error_max_turns" => "El turno llegó al máximo de pasos".into(),
-                            "success" => "El turno terminó con un error".into(),
-                            s => format!("El turno terminó con un error: {s}"),
-                        },
-                    ),
-                    _ => return caja.into_any_element(),
-                };
-                caja.flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(12.))
-                    .text_color(color)
-                    .child(icono(ruta, 14., color))
-                    .child(texto)
-                    .into_any_element()
-            }
-            Fila::Agentes(ids) => {
-                let agentes: Vec<_> = ids.iter().filter_map(|i| a.agente(i)).collect();
-                let terminados = agentes.iter().filter(|g| !pr::vivo(g)).count();
-                let fallidos = agentes
-                    .iter()
-                    .filter(|g| g.estado == EstadoAgente::Fallido)
-                    .count();
-                let n = agentes.len();
-                let titulo = match agentes.as_slice() {
-                    [g] => format!("Lancé un agente: {}", pr::nombre_agente(g)),
-                    _ => format!("Lancé {n} agentes"),
-                };
-                let mut nota = if terminados == n {
-                    if n == 1 {
-                        "terminó".into()
-                    } else {
-                        "terminaron".into()
-                    }
-                } else {
-                    format!("{terminados} de {n} terminaron")
-                };
-                if fallidos > 0 {
-                    nota += &format!(", {fallidos} con error");
-                }
-                let destino = (n == 1).then(|| ids[0].clone());
-                caja.child(
-                    fila_boton(("agentes", i), titulo, nota, &t).on_click(
-                        cx.listener(move |d, _, _, cx| d.abrir_agente(destino.clone(), cx)),
-                    ),
-                )
-                .into_any_element()
-            }
-            Fila::Herramientas(ids) => {
-                let ultima = ids.last().and_then(|i| a.tarjeta(i));
-                let titulo = match ultima {
-                    Some(c) => pr::frase(c, &p.cwd),
-                    None => pr::plural(
-                        ids.len(),
-                        "llamada a herramientas",
-                        "llamadas a herramientas",
-                    ),
-                };
-                let nota = match ids.len() {
-                    1 => String::new(),
-                    n if ultima.is_some() => format!("y {} antes", n - 1),
-                    _ => String::new(),
-                };
-                let (estado, _) = ultima
-                    .map(|c| pr::estado_tarjeta(c.estado))
-                    .unwrap_or((Estado::Terminado, ""));
-                caja.child(
-                    div()
-                        .id(("herramientas", i))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .cursor_pointer()
-                        .text_size(px(12.))
-                        .text_color(t.texto_2)
-                        .hover(|s| s.text_color(t.texto))
-                        .child(simbolo(estado, 13., &t, cx))
-                        .child(div().min_w_0().truncate().child(titulo))
-                        .child(div().flex_none().text_color(t.texto_3).child(nota))
-                        .child(icono("ui/derecha.svg", 9., t.texto_2))
-                        .on_click(
-                            cx.listener(|d, _, _, cx| d.abrir_agente(Some(PRINCIPAL.into()), cx)),
-                        ),
-                )
-                .into_any_element()
-            }
-        }
-    }
-
-    /// Texto que se está escribiendo o qué hace el principal ahora.
-    fn fila_final(&self, a: &Actividad, t: &Tema, cx: &App) -> AnyElement {
-        let caja = div().w_full().px(px(24.)).pb(px(18.));
-        if !a.ocupado {
-            return div().h(px(1.)).into_any_element();
-        }
-        if let Some(s) = a.en_curso.get(PRINCIPAL).filter(|s| !s.trim().is_empty()) {
-            return caja
-                .child(markdown::pintar("en-curso", &markdown::interpretar(s), t))
-                .into_any_element();
-        }
-        let Some(g) = a.agente(PRINCIPAL) else {
-            return caja.into_any_element();
-        };
-        let (e, nombre) = if a.salud.compactando {
-            (Estado::Ejecutando, "Compactando el contexto")
-        } else {
-            pr::estado_agente(a, g, false)
-        };
-        caja.flex()
-            .items_center()
-            .gap(px(8.))
-            .text_size(px(12.))
-            .text_color(t.estado(e))
-            .child(simbolo(e, 14., t, cx))
-            .child(nombre)
-            .into_any_element()
     }
 
     fn aviso_sesion(&self, p: &Pestana, t: &Tema, cx: &mut Context<Self>) -> Option<Div> {
@@ -702,6 +440,7 @@ impl Deck {
         p: &Pestana,
         a: Option<&Actividad>,
         t: &Tema,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let ocupado = a.is_some_and(|a| a.ocupado) && !p.parada;
@@ -721,10 +460,20 @@ impl Deck {
             .or_else(|| a?.salud.modelo.as_deref().map(pr::nombre_modelo))
             .unwrap_or_else(|| "Modelo".into());
         let auto_total = p.modo == ModoPermisos::BypassPermissions;
+        let enfocado = foco.is_focused(window) && window.is_window_active();
 
         div()
             .border_1()
-            .border_color(t.borde_fuerte)
+            .border_color(if enfocado { t.acento } else { t.borde_fuerte })
+            .when(enfocado, |d| {
+                d.shadow(vec![BoxShadow {
+                    color: t.acento_suave.into(),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(3.),
+                    inset: false,
+                }])
+            })
             .rounded(px(10.))
             .bg(t.superficie)
             .pt(px(9.))
@@ -733,12 +482,13 @@ impl Deck {
             .pl(px(12.))
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(8.))
             .on_mouse_down(MouseButton::Left, move |_, w, cx| w.focus(&foco, cx))
             .child(
                 div()
                     .flex()
                     .items_start()
+                    .min_h(px(48.))
                     .gap(px(10.))
                     .ml(px(-3.))
                     .child(
@@ -795,7 +545,19 @@ impl Deck {
                                 d.child(self.confirmar_auto_total(t, cx))
                             }),
                     )
-                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_right()
+                            .pr(px(6.))
+                            .text_size(px(11.))
+                            .text_color(t.texto_3)
+                            .when(!ocupado, |d| {
+                                d.child("Enter envía, Mayús Enter baja de línea")
+                            }),
+                    )
                     .when(ocupado, |d| {
                         d.child(
                             div()
@@ -927,48 +689,6 @@ fn al_responder(
         deck.update(cx, |d, cx| d.responder(id.clone(), decision.clone(), cx))
             .ok();
     }
-}
-
-fn flecha(abierto: bool) -> &'static str {
-    if abierto {
-        "ui/abajo.svg"
-    } else {
-        "ui/derecha.svg"
-    }
-}
-
-fn fila_boton(id: impl Into<ElementId>, titulo: String, nota: String, t: &Tema) -> Stateful<Div> {
-    let hover = t.hover;
-    div()
-        .id(id)
-        .h(px(38.))
-        .w_full()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .px(px(12.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(t.borde)
-        .bg(t.superficie)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(titulo),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_size(px(12.))
-                .text_color(t.texto_2)
-                .child(nota),
-        )
-        .child(icono("ui/derecha.svg", 10., t.texto_2))
 }
 
 fn desplegable(id: &'static str, texto: String, aviso: bool, t: &Tema) -> Stateful<Div> {

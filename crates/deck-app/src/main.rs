@@ -12,6 +12,7 @@ mod app;
 mod campo;
 mod chat;
 mod componentes;
+mod conversacion;
 mod detalle;
 mod flujo;
 mod global;

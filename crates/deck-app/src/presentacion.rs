@@ -343,6 +343,65 @@ pub fn estado_tarjeta(e: EstadoTarjeta) -> (Estado, &'static str) {
     }
 }
 
+/// Primera línea útil de lo que devolvió una llamada fallida.
+pub fn causa_fallo(t: &Tarjeta) -> Option<String> {
+    let s = limpiar(&texto_salida(t));
+    s.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.to_lowercase().starts_with("exit code "))
+        .map(|l| acortar(l, 200))
+}
+
+/// Hora local de un instante: `13:28`, con la fecha si no es de hoy.
+pub fn hora(ms: u64) -> String {
+    const MESES: [&str; 12] = [
+        "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
+    ];
+    let (anio, mes, dia, h, m) = fecha_local(ms);
+    let hoy = fecha_local(crate::app::ahora_ms());
+    if (anio, mes, dia) == (hoy.0, hoy.1, hoy.2) {
+        return format!("{h}:{m:02}");
+    }
+    let mes = MESES[(mes as usize).clamp(1, 12) - 1];
+    format!("{dia} {mes}, {h}:{m:02}")
+}
+
+#[cfg(windows)]
+fn fecha_local(ms: u64) -> (u16, u16, u16, u16, u16) {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn FileTimeToSystemTime(f: *const u64, s: *mut [u16; 8]) -> i32;
+        fn SystemTimeToTzSpecificLocalTime(
+            zona: *const c_void,
+            utc: *const [u16; 8],
+            local: *mut [u16; 8],
+        ) -> i32;
+    }
+    // FILETIME cuenta tramos de 100 ns desde 1601.
+    let f = (ms + 11_644_473_600_000) * 10_000;
+    let (mut utc, mut l) = ([0u16; 8], [0u16; 8]);
+    // SAFETY: SYSTEMTIME son ocho u16 y FILETIME ocho bytes; ambos viven aquí.
+    unsafe {
+        FileTimeToSystemTime(&f, &mut utc);
+        SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut l);
+    }
+    // Año, mes, día de la semana, día, hora, minuto…
+    (l[0], l[1], l[3], l[4], l[5])
+}
+
+#[cfg(not(windows))]
+fn fecha_local(ms: u64) -> (u16, u16, u16, u16, u16) {
+    let m = ms / 60_000;
+    (
+        0,
+        1,
+        (m / 1440 % 28) as u16,
+        (m / 60 % 24) as u16,
+        (m % 60) as u16,
+    )
+}
+
 /// Última línea del nodo: qué pasa o cómo acabó. Siempre nombra el estado o su
 /// resultado, para que no dependa del color.
 pub fn resultado_corto(t: &Tarjeta, ahora: u64) -> String {
@@ -769,6 +828,12 @@ mod tests {
         let c = Path::new(r"C:\Proy");
         assert_eq!(ruta_corta(r"c:\proy\src\a.rs", c), "src/a.rs");
         assert_eq!(ruta_corta(r"C:\Proyecto\a.rs", c), r"C:\Proyecto\a.rs");
+    }
+
+    #[test]
+    fn la_hora_de_hoy_va_sin_fecha() {
+        assert!(!hora(crate::app::ahora_ms()).contains(' '));
+        assert!(hora(1_000_000_000_000).contains("sep, "));
     }
 
     #[test]
