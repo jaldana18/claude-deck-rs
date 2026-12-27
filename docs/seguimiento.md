@@ -40,6 +40,7 @@ conversación) con su estado. Reglas:
 | Vistas Detalle y Global | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
 | Panel Salud | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
 | Pestañas reales con restauración, tema claro/oscuro | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
+| Pulido visual (chat con más jerarquía, superficies, selector de llamadas visibles) | En curso | Quién: subagente frontend. Pedido del usuario tras revisar la fase 1. |
 | Centro de mando y chat amplio | Encolado | Motivo: fuera de la fase 1 para que sea pequeña y demostrable. Desbloquea: aprobación de la fase 1. |
 | Paleta de comandos, notificaciones de estado, modo bandeja | Encolado | Motivo: la fase 1 ya está entregada, falta que el usuario la revise y apruebe la fase 2. Desbloquea: aprobación del usuario. |
 | Ajustes de backend pedidos por el frontend (modo de permisos real, detener subagente, respuesta a AskUserQuestion, datos al retomar, costo por agente) | Encolado | Motivo: se priorizan tras revisar la fase 1 con el usuario. Desbloquea: revisión de la fase 1. |
