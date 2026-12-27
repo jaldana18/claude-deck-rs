@@ -52,10 +52,10 @@ conversación) con su estado. Reglas:
 | Vistas Detalle y Global | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
 | Panel Salud | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
 | Pestañas reales con restauración, tema claro/oscuro | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
-| Pulido visual (chat con más jerarquía, superficies, selector de llamadas visibles) | En curso | Quién: subagente frontend. Pedido del usuario tras revisar la fase 1. |
-| Renombrar sesiones, ancho fijo de pestañas, panel global de sesiones | En curso | Quién: backend (`listar_sesiones`, `titulo_manual`) y frontend (UI), con prioridad tras el pulido. |
-| Pantalla de autocompactado, copiar código y comandos, markdown completo, paridad de UI con la app Electron | En curso | Quién: subagente frontend, con prioridad tras el pulido. |
-| Atajos de la app Electron mejorados (Ctrl+Tab, Ctrl+1..9, hoja de atajos) y modo «Solo chat» | En curso | Quién: subagente frontend, misma prioridad que la paridad de UI. |
+| Pulido visual (chat con más jerarquía, superficies, selector de llamadas visibles) | Terminado | Rama `frontend` (6d1cd83…6b91cef). Capturas `chat`, `solo-chat`. |
+| Renombrar sesiones, ancho fijo de pestañas, panel global de sesiones | Terminado | Backend 75a2940; frontend 6b91cef. El título manual vive en la pestaña (decisión: si se cierra, se pierde). |
+| Pantalla de autocompactado, copiar código y comandos, markdown completo, paridad de UI con la app Electron | Terminado | Frontend 6b91cef. Sin probar en ejecución: «Copiado» y adjuntos (no se pisó el portapapeles del usuario). Snippets, resumen de archivos por turno y reintentar con otro modelo siguen en la cola del frontend. |
+| Atajos de la app Electron mejorados (Ctrl+Tab, Ctrl+1..9, hoja de atajos) y modo «Solo chat» | Terminado | Frontend 6b91cef. Hoja de atajos con Ctrl+/; Ctrl+Tab por uso reciente con vista previa. |
 | Centro de mando y chat amplio | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
 | Paleta de comandos, notificaciones de estado, modo bandeja | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
 | Ajustes de backend pedidos por el frontend | Terminado | Backend listo (ver su tabla); falta consumirlos en la interfaz. |
