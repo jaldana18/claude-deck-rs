@@ -6,14 +6,15 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use claude_protocol::mensajes::{Bloque, EventoStream, Sistema};
+use claude_protocol::mensajes::{Bloque, EventoStream, MetaResultado, Sistema, UsoModelo};
 use claude_protocol::{
-    DecisionPermiso, Mensaje, PermisoSolicitado, PeticionDelCli, herramienta_mcp,
+    DecisionPermiso, Mensaje, ModoPermisos, PermisoSolicitado, PeticionDelCli, herramienta_mcp,
 };
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::modelo::*;
+use crate::uso::{UsoAgente, repartir_costo};
 
 /// Qué cambió tras aplicar un mensaje; la UI vuelve a leer solo eso.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -25,6 +26,8 @@ pub enum Cambio {
     Entrada(usize),
     TextoEnCurso(IdAgente),
     Permisos,
+    /// Cambió el modo de permisos (`Salud::modo_permisos`).
+    Modo,
     Salud,
     Plan,
     Ocupado,
@@ -50,6 +53,9 @@ pub struct Actividad {
     /// Peticiones originales, necesarias para responder al CLI.
     solicitudes: HashMap<String, PermisoSolicitado>,
     denegadas: HashSet<String>,
+    /// Consumo de cada agente, para repartir el costo.
+    usos: HashMap<IdAgente, UsoAgente>,
+    espera_turno: Espera,
 }
 
 const HERRAMIENTAS_AGENTE: [&str; 2] = ["Agent", "Task"];
@@ -106,6 +112,132 @@ impl Actividad {
 
     pub fn solicitud(&self, request_id: &str) -> Option<&PermisoSolicitado> {
         self.solicitudes.get(request_id)
+    }
+
+    /// Instante de la última llamada terminada de un agente.
+    pub(crate) fn fin_de(&self, agente: &str) -> Option<u64> {
+        self.llamadas(agente).filter_map(|t| t.fin_ms).max()
+    }
+
+    /// `task_id` con el que el CLI conoce a un agente: hace falta para
+    /// detenerlo. `None` para el principal y para agentes ya terminados.
+    pub fn tarea_de(&self, agente: &str) -> Option<&str> {
+        self.agente(agente)
+            .filter(|a| a.estado == EstadoAgente::Trabajando)?;
+        self.tareas
+            .iter()
+            .find(|(_, a)| *a == agente)
+            .map(|(t, _)| t.as_str())
+    }
+
+    /// Totales por herramienta de toda la sesión.
+    pub fn totales_herramientas(&self) -> TotalesHerramientas {
+        let mut t = TotalesHerramientas::new();
+        for (nombre, x) in self.agentes.iter().flat_map(|a| &a.por_herramienta) {
+            let s = t.entry(nombre.clone()).or_default();
+            s.llamadas += x.llamadas;
+            s.errores += x.errores;
+            s.duracion_ms += x.duracion_ms;
+        }
+        t
+    }
+
+    /// Modo de permisos anunciado por el CLI. Uno desconocido se ignora.
+    pub fn fijar_modo(&mut self, modo: &str) -> Vec<Cambio> {
+        let modo = serde_json::from_value::<ModoPermisos>(Value::String(modo.to_owned())).ok();
+        if modo.is_none() || modo == self.salud.modo_permisos {
+            return Vec::new();
+        }
+        self.salud.modo_permisos = modo;
+        vec![Cambio::Modo]
+    }
+
+    /// Respuesta de `get_context_usage`: al retomar, el transcript no trae la
+    /// ventana de contexto.
+    pub fn fijar_contexto(&mut self, uso: &Value) -> Vec<Cambio> {
+        let n = |k: &str| uso.get(k).and_then(Value::as_u64).filter(|n| *n > 0);
+        let ventana = n("rawMaxTokens").or(n("maxTokens"));
+        self.salud.ventana_contexto = ventana.or(self.salud.ventana_contexto);
+        self.salud.contexto_usado = n("totalTokens").unwrap_or(self.salud.contexto_usado);
+        let (contexto, ventana) = (self.salud.contexto_usado, self.salud.ventana_contexto);
+        if let Some(p) = self.agente_mut(PRINCIPAL) {
+            p.contexto_usado = contexto;
+            p.ventana_contexto = ventana;
+        }
+        vec![Cambio::Salud, Cambio::Agente(PRINCIPAL.into())]
+    }
+
+    /// Agentes que trabajaron desde el último cierre de turno, con el
+    /// `task_id` que da nombre a su transcript.
+    pub fn agentes_por_medir(&self) -> Vec<(IdAgente, String)> {
+        self.tareas
+            .iter()
+            .filter(|(_, a)| self.usos.get(*a).is_none_or(|u| !u.exacto))
+            .map(|(t, a)| (a.clone(), t.clone()))
+            .collect()
+    }
+
+    /// Consumo leído del transcript del subagente: por stdout sus tokens de
+    /// salida llegan incompletos.
+    pub fn fijar_uso(&mut self, agente: &str, uso: UsoAgente) {
+        self.usos.insert(agente.to_owned(), uso);
+    }
+
+    /// Costo de la sesión por modelo, acumulado.
+    pub fn fijar_costo(
+        &mut self,
+        total_usd: f64,
+        por_modelo: &HashMap<String, UsoModelo>,
+    ) -> Vec<Cambio> {
+        self.salud.costo_usd = total_usd;
+        let mut c = vec![Cambio::Salud];
+        let costos = repartir_costo(total_usd, por_modelo, &self.usos);
+        for a in &mut self.agentes {
+            let costo = costos.get(&a.id).copied();
+            if costo.is_some() && a.costo_estimado_usd != costo {
+                a.costo_estimado_usd = costo;
+                c.push(Cambio::Agente(a.id.clone()));
+            }
+            if let Some(v) = a
+                .modelo
+                .as_ref()
+                .and_then(|m| por_modelo.get(m))
+                .and_then(|u| u.context_window)
+            {
+                a.ventana_contexto = Some(v);
+            }
+        }
+        let ventana = self
+            .agente(PRINCIPAL)
+            .and_then(|p| p.ventana_contexto)
+            .or_else(|| por_modelo.values().filter_map(|u| u.context_window).max());
+        self.salud.ventana_contexto = ventana.or(self.salud.ventana_contexto);
+        c
+    }
+
+    fn en_segundo_plano(&self, agente: &str) -> bool {
+        let mut actual = self.agente(agente);
+        while let Some(a) = actual {
+            if a.segundo_plano {
+                return true;
+            }
+            actual = a.padre.as_deref().and_then(|p| self.agente(p));
+        }
+        false
+    }
+
+    /// Pone en marcha o para los contadores de espera según los permisos
+    /// pendientes. Un subagente en segundo plano no detiene el turno.
+    fn medir_esperas(&mut self, ms: u64) {
+        let esperando: HashSet<IdAgente> = self.permisos.iter().map(|p| p.agente.clone()).collect();
+        let turno = esperando.iter().any(|a| !self.en_segundo_plano(a));
+        self.espera_turno.poner(turno, ms);
+        for a in &mut self.agentes {
+            a.espera.poner(esperando.contains(&a.id), ms);
+        }
+        for t in self.tarjetas.values_mut() {
+            t.espera.poner(t.permiso.is_some(), ms);
+        }
     }
 
     fn agente_mut(&mut self, id: &str) -> Option<&mut Agente> {
@@ -166,10 +298,20 @@ impl Actividad {
 
     /// El usuario envió un mensaje (el CLI no lo devuelve por stdout).
     pub fn registrar_envio(&mut self, texto: &str, ms: u64) -> Vec<Cambio> {
+        self.registrar_envio_con(texto, Vec::new(), ms)
+    }
+
+    pub fn registrar_envio_con(
+        &mut self,
+        texto: &str,
+        adjuntos: Vec<String>,
+        ms: u64,
+    ) -> Vec<Cambio> {
         let mut c = Vec::new();
         self.empujar(
             Entrada::Usuario {
                 texto: texto.to_owned(),
+                adjuntos,
                 ms,
             },
             &mut c,
@@ -198,6 +340,7 @@ impl Actividad {
         }
         if let Some(t) = self.tarjeta_mut(&id) {
             t.permiso = None;
+            t.espera.poner(false, ms);
             if denegado {
                 t.estado = EstadoTarjeta::Denegada;
                 t.fin_ms = Some(ms);
@@ -208,6 +351,7 @@ impl Actividad {
             c.push(Cambio::Tarjeta(id));
             self.recortar(&agente, &mut c);
         }
+        self.medir_esperas(ms);
         c
     }
 
@@ -218,19 +362,32 @@ impl Actividad {
             Mensaje::Stream(e) => self.stream(e, ms, &mut c),
             Mensaje::Asistente(m) => {
                 let agente = id_agente(m.parent_tool_use_id.as_deref());
-                if let Some(modelo) = &m.message.model
+                // `<synthetic>`: avisos que escribe el CLI, no un modelo.
+                let modelo = m.message.model.as_ref().filter(|m| !m.starts_with('<'));
+                if let Some(modelo) = modelo
                     && let Some(a) = self.agente_mut(&agente)
                     && a.modelo.as_ref() != Some(modelo)
                 {
                     a.modelo = Some(modelo.clone());
                     c.push(Cambio::Agente(agente.clone()));
                 }
-                if agente == PRINCIPAL
-                    && let Some(u) = &m.message.usage
-                {
-                    self.salud.contexto_usado = u.entrada_total() + u.output_tokens;
-                    self.salud.modelo = m.message.model.clone().or(self.salud.modelo.take());
-                    c.push(Cambio::Salud);
+                if let (Some(u), Some(modelo)) = (&m.message.usage, modelo) {
+                    let contexto = u.entrada_total() + u.output_tokens;
+                    if let Some(a) = self.agente_mut(&agente) {
+                        a.contexto_usado = contexto;
+                    }
+                    self.usos.entry(agente.clone()).or_default().anotar(
+                        m.message.id.as_deref(),
+                        modelo,
+                        u,
+                    );
+                    if agente == PRINCIPAL {
+                        self.salud.contexto_usado = contexto;
+                        self.salud.modelo = Some(modelo.clone());
+                        c.push(Cambio::Salud);
+                    } else {
+                        c.push(Cambio::Agente(agente.clone()));
+                    }
                 }
                 for b in &m.message.content {
                     self.bloque_asistente(&agente, b, ms, &mut c);
@@ -252,11 +409,13 @@ impl Actividad {
                             es_error,
                         } => {
                             let detalle = un_resultado.then(|| m.tool_use_result.clone()).flatten();
+                            let meta = m.meta_resultado(tool_use_id);
                             self.resultado_herramienta(
                                 tool_use_id,
                                 contenido,
                                 *es_error,
                                 detalle,
+                                meta.as_ref(),
                                 ms,
                                 &mut c,
                             );
@@ -272,6 +431,7 @@ impl Actividad {
                         Bloque::Texto { texto } => self.empujar(
                             Entrada::Usuario {
                                 texto: texto.clone(),
+                                adjuntos: Vec::new(),
                                 ms,
                             },
                             &mut c,
@@ -283,6 +443,7 @@ impl Actividad {
                     let e = if agente == PRINCIPAL {
                         Entrada::Usuario {
                             texto: texto.clone(),
+                            adjuntos: Vec::new(),
                             ms,
                         }
                     } else {
@@ -308,25 +469,23 @@ impl Actividad {
                         t.permiso = None;
                         c.push(Cambio::Tarjeta(s.tool_use_id));
                     }
+                    self.medir_esperas(ms);
                 }
             }
             Mensaje::Resultado(r) => {
                 self.salud.turnos += 1;
+                let costo_previo = self.salud.costo_usd;
                 if let Some(costo) = r.total_cost_usd {
-                    self.salud.costo_usd = costo;
+                    c.extend(self.fijar_costo(costo, &r.model_usage));
+                } else {
+                    c.push(Cambio::Salud);
                 }
-                if let Some(v) = r
-                    .model_usage
-                    .values()
-                    .filter_map(|u| u.context_window)
-                    .max()
-                {
-                    self.salud.ventana_contexto = Some(v);
-                }
-                c.push(Cambio::Salud);
                 if !r.es_exito() {
-                    self.cortar_en_curso(ms, &mut c);
+                    self.cortar_en_curso(false, ms, &mut c);
                 }
+                let espera_ms = std::mem::take(&mut self.espera_turno).total_ms(ms);
+                // Puede quedar un permiso pendiente de un turno a otro.
+                self.medir_esperas(ms);
                 if !self.en_curso.is_empty() {
                     for agente in self.en_curso.keys() {
                         c.push(Cambio::TextoEnCurso(agente.clone()));
@@ -337,9 +496,18 @@ impl Actividad {
                     Entrada::FinTurno {
                         resumen: ResumenTurno {
                             exito: r.es_exito(),
+                            desenlace: if r.es_exito() {
+                                Desenlace::Completado
+                            } else if r.es_interrupcion() {
+                                Desenlace::Interrumpido
+                            } else {
+                                Desenlace::Error
+                            },
                             subtipo: r.subtype.clone(),
-                            duracion_ms: r.duration_ms,
+                            duracion_ms: r.duration_ms.map(|d| d.saturating_sub(espera_ms)),
+                            espera_ms,
                             costo_usd: r.total_cost_usd,
+                            costo_turno_usd: r.total_cost_usd.map(|t| (t - costo_previo).max(0.0)),
                         },
                         ms,
                     },
@@ -356,11 +524,20 @@ impl Actividad {
         match s {
             Sistema::Init(i) => {
                 self.session_id = Some(i.session_id.clone());
-                self.salud.modelo = i.model.clone().or(self.salud.modelo.take());
+                self.salud.modelo_sesion = i.model.clone().or(self.salud.modelo_sesion.take());
+                if self.salud.modelo.is_none() {
+                    self.salud.modelo = i.model.clone();
+                }
+                if let Some(m) = &i.permission_mode {
+                    c.extend(self.fijar_modo(m));
+                }
                 self.salud.version_cli = i.claude_code_version.clone();
                 c.extend([Cambio::Sesion, Cambio::Salud]);
             }
             Sistema::Estado(e) => {
+                if let Some(m) = &e.permission_mode {
+                    c.extend(self.fijar_modo(m));
+                }
                 let compactando = e.status.as_deref() == Some("compacting");
                 if self.salud.compactando != compactando {
                     self.salud.compactando = compactando;
@@ -371,7 +548,18 @@ impl Actividad {
                 }
             }
             Sistema::TareaIniciada(t) => {
-                let Some(id) = t.tool_use_id.clone() else {
+                // Un Bash largo también es una «tarea», pero no un agente.
+                if t.task_type.as_deref().is_some_and(|x| x != "local_agent") {
+                    return;
+                }
+                // Al despertarlo con un mensaje, el CLI reanuda la misma tarea
+                // desde otra llamada.
+                let Some(id) = self
+                    .tareas
+                    .get(&t.task_id)
+                    .cloned()
+                    .or_else(|| t.tool_use_id.clone())
+                else {
                     return;
                 };
                 self.tareas.insert(t.task_id.clone(), id.clone());
@@ -384,6 +572,11 @@ impl Actividad {
                     a.tipo = a.tipo.take().or(t.subagent_type.clone());
                     a.descripcion = a.descripcion.take().or(t.description.clone());
                     a.estado = EstadoAgente::Trabajando;
+                    a.fin_ms = None;
+                    a.segundo_plano = t.is_backgrounded == Some(true);
+                }
+                if let Some(u) = self.usos.get_mut(&id) {
+                    u.exacto = false;
                 }
                 c.push(Cambio::Agente(id));
             }
@@ -406,6 +599,12 @@ impl Actividad {
                 let Some(id) = self.id_tarea(&t.task_id, None) else {
                     return;
                 };
+                if let Some(b) = t.patch.get("is_backgrounded").and_then(Value::as_bool)
+                    && let Some(a) = self.agente_mut(&id)
+                {
+                    a.segundo_plano = b;
+                    c.push(Cambio::Agente(id.clone()));
+                }
                 if let Some(estado) = t.patch.get("status").and_then(Value::as_str) {
                     self.terminar_agente(&id, estado, ms, c);
                 }
@@ -439,6 +638,7 @@ impl Actividad {
             .get(task_id)
             .cloned()
             .or_else(|| tool_use_id.map(str::to_owned))
+            .filter(|id| self.agente(id).is_some())
     }
 
     fn terminar_agente(&mut self, id: &str, estado: &str, ms: u64, c: &mut Vec<Cambio>) {
@@ -567,6 +767,7 @@ impl Actividad {
                     estado,
                     permiso: None,
                     lanza_agente,
+                    espera: Espera::default(),
                     inicio_ms: ms,
                     fin_ms: None,
                 },
@@ -577,6 +778,10 @@ impl Actividad {
                 .push_back(id.to_owned());
             if let Some(a) = self.agente_mut(agente) {
                 a.llamadas_totales += 1;
+                a.por_herramienta
+                    .entry(nombre.to_owned())
+                    .or_default()
+                    .llamadas += 1;
             }
             c.push(Cambio::Tarjeta(id.to_owned()));
             c.push(Cambio::Agente(agente.clone()));
@@ -601,12 +806,14 @@ impl Actividad {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn resultado_herramienta(
         &mut self,
         id: &str,
         contenido: &Value,
         es_error: bool,
         detalle: Option<Value>,
+        meta: Option<&MetaResultado>,
         ms: u64,
         c: &mut Vec<Cambio>,
     ) {
@@ -614,21 +821,73 @@ impl Actividad {
         let Some(t) = self.tarjeta_mut(id) else {
             return;
         };
-        t.resultado = Some(contenido.clone());
-        t.detalle = detalle;
-        t.estado = match (denegada, es_error) {
-            (true, _) => EstadoTarjeta::Denegada,
-            (false, true) => EstadoTarjeta::Fallida,
-            (false, false) => EstadoTarjeta::Completada,
+        t.estado = if denegada {
+            EstadoTarjeta::Denegada
+        } else if es_error {
+            no_ejecutada(contenido, meta).unwrap_or(EstadoTarjeta::Fallida)
+        } else {
+            EstadoTarjeta::Completada
         };
+        t.resultado = Some(contenido.clone());
         t.fin_ms = Some(ms);
         let lanza_agente = t.lanza_agente;
         let agente = t.agente.clone();
+        let (nombre, duracion, estado) = (t.herramienta.clone(), t.duracion_ms(ms), t.estado);
         c.push(Cambio::Tarjeta(id.to_owned()));
+        if let Some(a) = self.agente_mut(&agente) {
+            let total = a.por_herramienta.entry(nombre).or_default();
+            total.duracion_ms += duracion;
+            total.errores += u64::from(estado == EstadoTarjeta::Fallida);
+            c.push(Cambio::Agente(agente.clone()));
+        }
         if lanza_agente {
-            self.terminar_agente(id, if es_error { "failed" } else { "completed" }, ms, c);
+            self.resultado_agente(id, estado, detalle.as_ref(), ms, c);
+        }
+        if let Some(t) = self.tarjeta_mut(id) {
+            t.detalle = detalle;
         }
         self.recortar(&agente, c);
+    }
+
+    fn resultado_agente(
+        &mut self,
+        id: &str,
+        estado: EstadoTarjeta,
+        detalle: Option<&Value>,
+        ms: u64,
+        c: &mut Vec<Cambio>,
+    ) {
+        let dato = |k: &str| detalle.and_then(|d| d.get(k));
+        if let Some(a) = self.agente_mut(id) {
+            if let Some(m) = dato("resolvedModel").and_then(Value::as_str) {
+                a.modelo = Some(m.to_owned());
+            }
+            if let Some(n) = dato("totalTokens").and_then(Value::as_u64) {
+                a.tokens = n;
+                a.contexto_usado = n;
+            }
+            if let Some(n) = dato("totalToolUseCount").and_then(Value::as_u64) {
+                a.usos_herramientas = n;
+            }
+        }
+        if let Some(t) = dato("agentId").and_then(Value::as_str) {
+            self.tareas.insert(t.to_owned(), id.to_owned());
+        }
+        // La llamada vuelve enseguida, pero el subagente sigue trabajando; su
+        // final llega como `task_notification`.
+        if dato("status").and_then(Value::as_str) == Some("async_launched") {
+            if let Some(a) = self.agente_mut(id) {
+                a.segundo_plano = true;
+                c.push(Cambio::Agente(id.to_owned()));
+            }
+            return;
+        }
+        let fin = match estado {
+            EstadoTarjeta::Completada => "completed",
+            EstadoTarjeta::Fallida => "failed",
+            _ => "stopped",
+        };
+        self.terminar_agente(id, fin, ms, c);
     }
 
     fn permiso_pedido(
@@ -641,6 +900,11 @@ impl Actividad {
         let agente = self
             .tarjeta(&s.tool_use_id)
             .map(|t| t.agente.clone())
+            .or_else(|| {
+                s.agent_id
+                    .as_ref()
+                    .and_then(|t| self.tareas.get(t).cloned())
+            })
             .unwrap_or_else(|| PRINCIPAL.into());
         if self.tarjeta(&s.tool_use_id).is_none() {
             self.crear_tarjeta(
@@ -674,6 +938,7 @@ impl Actividad {
             preseleccionar_denegar: s.default_to_no,
         });
         self.solicitudes.insert(request_id.to_owned(), s.clone());
+        self.medir_esperas(ms);
         c.push(Cambio::Permisos);
     }
 
@@ -681,35 +946,79 @@ impl Actividad {
     /// permisos): al retomar una sesión o si el proceso de `claude` muere.
     pub fn cerrar_abiertas(&mut self, ms: u64) -> Vec<Cambio> {
         let mut c = Vec::new();
-        self.cortar_en_curso(ms, &mut c);
+        self.cortar_en_curso(true, ms, &mut c);
         self.en_curso.clear();
         self.poner_ocupado(false, &mut c);
         c
     }
 
-    /// Un turno que no terminó bien deja interrumpido lo que seguía abierto.
-    fn cortar_en_curso(&mut self, ms: u64, c: &mut Vec<Cambio>) {
-        for t in self.tarjetas.values_mut().filter(|t| !t.estado.terminada()) {
+    /// Un turno que no terminó bien deja interrumpido lo que seguía abierto,
+    /// salvo los subagentes en segundo plano, que solo se cortan con `todo`.
+    fn cortar_en_curso(&mut self, todo: bool, ms: u64, c: &mut Vec<Cambio>) {
+        let cortados: HashSet<IdAgente> = self
+            .agentes
+            .iter()
+            .filter(|a| todo || !self.en_segundo_plano(&a.id))
+            .map(|a| a.id.clone())
+            .collect();
+        for t in self
+            .tarjetas
+            .values_mut()
+            .filter(|t| !t.estado.terminada() && (todo || cortados.contains(&t.agente)))
+        {
             t.estado = EstadoTarjeta::Interrumpida;
             t.permiso = None;
             t.fin_ms = Some(ms);
             c.push(Cambio::Tarjeta(t.id.clone()));
         }
-        for a in self
-            .agentes
-            .iter_mut()
-            .filter(|a| a.id != PRINCIPAL && a.estado == EstadoAgente::Trabajando)
-        {
+        for a in self.agentes.iter_mut().filter(|a| {
+            a.id != PRINCIPAL && a.estado == EstadoAgente::Trabajando && cortados.contains(&a.id)
+        }) {
             a.estado = EstadoAgente::Interrumpido;
             a.fin_ms = Some(ms);
             c.push(Cambio::Agente(a.id.clone()));
         }
-        if !self.permisos.is_empty() {
-            self.permisos.clear();
-            self.solicitudes.clear();
+        let antes = self.permisos.len();
+        self.permisos
+            .retain(|p| !todo && !cortados.contains(&p.agente));
+        if self.permisos.len() != antes {
+            let vivas: HashSet<_> = self.permisos.iter().map(|p| p.request_id.clone()).collect();
+            self.solicitudes.retain(|id, _| vivas.contains(id));
             c.push(Cambio::Permisos);
         }
+        self.medir_esperas(ms);
         self.recortar_todos(c);
+    }
+}
+
+/// Una llamada rechazada o cortada llega como error, pero no es un fallo de la
+/// herramienta. En el transcript no hay `meta`: solo queda el texto.
+fn no_ejecutada(contenido: &Value, meta: Option<&MetaResultado>) -> Option<EstadoTarjeta> {
+    if let Some(m) = meta {
+        if m.call_ended.is_some() || m.stop_kind.is_some() {
+            return Some(EstadoTarjeta::Interrumpida);
+        }
+        match m.non_execution_kind.as_deref() {
+            Some("interrupted") => return Some(EstadoTarjeta::Interrumpida),
+            Some("user-rejected") => return Some(EstadoTarjeta::Denegada),
+            _ => {}
+        }
+    }
+    let texto = match contenido {
+        Value::String(s) => s.as_str(),
+        Value::Array(b) => b.first()?.get("text")?.as_str()?,
+        _ => return None,
+    };
+    if texto.starts_with("[Request interrupted by user") {
+        Some(EstadoTarjeta::Interrumpida)
+    } else if texto.starts_with("The user doesn't want to proceed with this tool use") {
+        Some(if texto.contains("this call was stopped while running") {
+            EstadoTarjeta::Interrumpida
+        } else {
+            EstadoTarjeta::Denegada
+        })
+    } else {
+        None
     }
 }
 

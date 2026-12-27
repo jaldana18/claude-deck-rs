@@ -178,6 +178,10 @@ pub struct Estado {
     /// `requesting`, `compacting`… o `null` cuando vuelve a reposo.
     #[serde(default)]
     pub status: Option<String>,
+    /// Presente cuando el mensaje anuncia un cambio de modo (también los que
+    /// hace el CLI por su cuenta, como al salir del modo plan).
+    #[serde(default, rename = "permissionMode")]
+    pub permission_mode: Option<String>,
     #[serde(default)]
     pub session_id: Option<String>,
 }
@@ -314,6 +318,34 @@ pub struct MensajeUsuario {
     /// `Write`…); más rico que el texto del bloque `tool_result`.
     #[serde(default)]
     pub tool_use_result: Option<Value>,
+    /// Ver `meta_resultado`. Crudo para que un cambio de forma no haga perder
+    /// el mensaje entero.
+    #[serde(default)]
+    pub tool_result_meta: Value,
+}
+
+impl MensajeUsuario {
+    /// Si la llamada no llegó a ejecutarse o se cortó, y por qué.
+    pub fn meta_resultado(&self, tool_use_id: &str) -> Option<MetaResultado> {
+        self.tool_result_meta
+            .as_array()?
+            .iter()
+            .filter_map(|m| MetaResultado::deserialize(m).ok())
+            .find(|m| m.id == tool_use_id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct MetaResultado {
+    pub id: String,
+    /// `interrupted`, `user-rejected`…
+    #[serde(default)]
+    pub non_execution_kind: Option<String>,
+    /// `task_stopped`, `stopped_during_run`…
+    #[serde(default)]
+    pub call_ended: Option<String>,
+    #[serde(default)]
+    pub stop_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -426,6 +458,15 @@ pub struct Uso {
     pub cache_creation_input_tokens: u64,
     #[serde(default)]
     pub cache_read_input_tokens: u64,
+    #[serde(default)]
+    pub cache_creation: Option<CreacionCache>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct CreacionCache {
+    pub ephemeral_5m_input_tokens: u64,
+    pub ephemeral_1h_input_tokens: u64,
 }
 
 impl Uso {
@@ -495,6 +536,9 @@ pub struct Resultado {
     pub total_cost_usd: Option<f64>,
     #[serde(default)]
     pub stop_reason: Option<String>,
+    /// `completed`, `aborted_streaming`, `aborted_tools`, `max_turns`…
+    #[serde(default)]
+    pub terminal_reason: Option<String>,
     #[serde(default)]
     pub usage: Option<Uso>,
     #[serde(default, rename = "modelUsage")]
@@ -504,6 +548,14 @@ pub struct Resultado {
 }
 
 impl Resultado {
+    /// El turno lo cortó el usuario, no un fallo: el `subtype` es
+    /// `error_during_execution` en los dos casos.
+    pub fn es_interrupcion(&self) -> bool {
+        self.terminal_reason
+            .as_deref()
+            .is_some_and(|r| r.starts_with("aborted_"))
+    }
+
     pub fn es_exito(&self) -> bool {
         self.subtype == "success" && !self.is_error
     }
@@ -516,6 +568,8 @@ pub struct UsoModelo {
     pub output_tokens: u64,
     pub cache_read_input_tokens: u64,
     pub cache_creation_input_tokens: u64,
+    #[serde(rename = "cacheCreationEphemeral1hInputTokens")]
+    pub cache_creation_1h: u64,
     #[serde(rename = "costUSD")]
     pub cost_usd: f64,
     pub context_window: Option<u64>,

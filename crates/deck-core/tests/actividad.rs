@@ -2,7 +2,9 @@
 
 use claude_protocol::{DecisionPermiso, Mensaje};
 use deck_core::diff::LineaDiff;
-use deck_core::{Actividad, Entrada, EstadoAgente, EstadoTarjeta, PRINCIPAL};
+use deck_core::{
+    Actividad, Desenlace, Entrada, EstadoAgente, EstadoTarjeta, PRINCIPAL, ResumenTurno,
+};
 use serde_json::Value;
 
 /// Reproduce una captura: lo que salió del CLI se aplica tal cual y lo que
@@ -41,6 +43,16 @@ fn reproducir(nombre: &str) -> Actividad {
         }
     }
     a
+}
+
+fn turnos(a: &Actividad) -> Vec<&ResumenTurno> {
+    a.linea
+        .iter()
+        .filter_map(|e| match e {
+            Entrada::FinTurno { resumen, .. } => Some(resumen),
+            _ => None,
+        })
+        .collect()
 }
 
 fn tarjeta_de<'a>(a: &'a Actividad, herramienta: &str) -> &'a deck_core::Tarjeta {
@@ -184,4 +196,137 @@ fn cada_agente_conserva_solo_sus_ultimas_llamadas() {
     assert!(a.tarjeta("t0").is_none(), "la más vieja salió de memoria");
     assert_eq!(a.ultima_llamada(PRINCIPAL).unwrap().id, "t19");
     assert_eq!(a.agente(PRINCIPAL).unwrap().llamadas_totales, 21);
+}
+
+#[test]
+fn el_modo_sigue_al_cli_aunque_lo_cambie_el() {
+    let ruta = format!(
+        "{}/../claude-protocol/tests/fixtures/modo.jsonl",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut a = Actividad::new();
+    let mut modos = Vec::new();
+    for l in std::fs::read_to_string(ruta).unwrap().lines() {
+        let v: Value = serde_json::from_str(l).unwrap();
+        if v["dir"] == "out" {
+            let c = a.aplicar(&Mensaje::desde_valor(v["msg"].clone()), 0);
+            if c.contains(&deck_core::Cambio::Modo) {
+                modos.push(a.salud.modo_permisos.unwrap().como_str());
+            }
+        }
+    }
+    // De plan a default pasa el CLI solo, al aprobarse ExitPlanMode.
+    assert_eq!(modos, ["plan", "default", "acceptEdits"]);
+    // En modo plan, una sesión Haiku responde con Sonnet.
+    assert_eq!(a.salud.modelo_sesion.as_deref(), Some("claude-haiku-5-5"));
+}
+
+#[test]
+fn detener_un_subagente_no_es_un_fallo() {
+    let a = reproducir("detener.jsonl");
+    let sub = a.hijos(PRINCIPAL).next().unwrap();
+    assert_eq!(sub.estado, EstadoAgente::Interrumpido);
+    assert_eq!(tarjeta_de(&a, "Agent").estado, EstadoTarjeta::Interrumpida);
+    assert_eq!(tarjeta_de(&a, "Bash").estado, EstadoTarjeta::Interrumpida);
+    assert_eq!(turnos(&a)[0].desenlace, Desenlace::Completado);
+    assert_eq!(a.tarea_de(&sub.id), None, "ya no se puede detener");
+}
+
+#[test]
+fn interrumpir_deja_vivo_al_subagente_en_segundo_plano() {
+    let a = reproducir("interrumpir_fondo.jsonl");
+    // El Bash largo del subagente también es una tarea, pero no un agente.
+    assert_eq!(a.hijos(PRINCIPAL).count(), 1);
+    let sub = a.hijos(PRINCIPAL).next().unwrap();
+    assert!(sub.segundo_plano);
+    assert_eq!(sub.estado, EstadoAgente::Completado);
+    assert!(sub.fin_ms.unwrap() - sub.inicio_ms > 12_000);
+    assert_eq!(tarjeta_de(&a, "Bash").estado, EstadoTarjeta::Completada);
+    let t = turnos(&a);
+    assert_eq!(t[0].desenlace, Desenlace::Interrumpido);
+    assert_eq!(t[1].desenlace, Desenlace::Completado);
+}
+
+#[test]
+fn interrumpir_una_herramienta_la_deja_interrumpida() {
+    let a = reproducir("interrumpir_herramienta.jsonl");
+    assert_eq!(tarjeta_de(&a, "Bash").estado, EstadoTarjeta::Interrumpida);
+    assert_eq!(turnos(&a)[0].desenlace, Desenlace::Interrumpido);
+    assert_eq!(
+        a.agente(PRINCIPAL).unwrap().por_herramienta["Bash"].errores,
+        0
+    );
+}
+
+#[test]
+fn contexto_costo_y_totales_por_agente() {
+    let a = reproducir("editar_subagente.jsonl");
+    let principal = a.agente(PRINCIPAL).unwrap();
+    let sub = a.hijos(PRINCIPAL).next().unwrap();
+    assert!(sub.contexto_usado > 0 && principal.contexto_usado > 0);
+    assert_eq!(principal.ventana_contexto, Some(1_000_000));
+    let (cp, cs) = (
+        principal.costo_estimado_usd.unwrap(),
+        sub.costo_estimado_usd.unwrap(),
+    );
+    assert!(cp > 0.0 && cs > 0.0);
+    assert!((cp + cs - a.salud.costo_usd).abs() < 1e-9);
+    assert_eq!(sub.por_herramienta["Edit"].llamadas, 1);
+    let totales = a.totales_herramientas();
+    assert_eq!(
+        (totales["Agent"].llamadas, totales["Write"].llamadas),
+        (1, 1)
+    );
+}
+
+#[test]
+fn la_espera_del_permiso_no_cuenta_en_las_duraciones() {
+    use serde_json::json;
+    let mut a = Actividad::new();
+    let m = |v: Value| Mensaje::desde_valor(v);
+    a.registrar_envio("hola", 0);
+    a.aplicar(
+        &m(json!({"type":"assistant","parent_tool_use_id":null,
+            "message":{"content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}})),
+        1_000,
+    );
+    a.aplicar(
+        &m(json!({"type":"control_request","request_id":"r",
+            "request":{"subtype":"can_use_tool","tool_name":"Bash","input":{},"tool_use_id":"t"}})),
+        1_000,
+    );
+    assert_eq!(a.tarjeta("t").unwrap().duracion_ms(31_000), 0);
+    a.registrar_decision("r", &DecisionPermiso::permitir(), 61_000);
+    a.aplicar(
+        &m(json!({"type":"user","parent_tool_use_id":null,
+            "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"ok"}]}})),
+        63_000,
+    );
+    a.aplicar(
+        &m(json!({"type":"result","subtype":"success","duration_ms":64_000,"total_cost_usd":0.5})),
+        64_000,
+    );
+    assert_eq!(a.tarjeta("t").unwrap().duracion_ms(0), 2_000);
+    assert_eq!(a.totales_herramientas()["Bash"].duracion_ms, 2_000);
+    let t = turnos(&a)[0];
+    assert_eq!((t.duracion_ms, t.espera_ms), (Some(4_000), 60_000));
+    assert_eq!(t.costo_turno_usd, Some(0.5));
+}
+
+#[test]
+fn al_retomar_vuelven_subagentes_costo_y_turnos() {
+    let ruta = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/transcripts/7fe4d858-813c-44d0-a29f-db05379c8a98.jsonl");
+    let mut a = deck_core::transcript::repintar(&ruta).unwrap();
+    assert_eq!(a.salud.turnos, 2);
+    assert!((a.salud.costo_usd - 0.005215).abs() < 1e-5);
+    let sub = a.hijos(PRINCIPAL).next().expect("hay subagente").clone();
+    assert_eq!(sub.estado, EstadoAgente::Completado);
+    assert_eq!(sub.tipo.as_deref(), Some("general-purpose"));
+    assert!(sub.costo_estimado_usd.unwrap() > 0.0);
+    let hechas: Vec<_> = a.llamadas(&sub.id).map(|t| t.herramienta.clone()).collect();
+    assert!(hechas.contains(&"Edit".into()) && hechas.contains(&"Write".into()));
+
+    a.fijar_contexto(&serde_json::json!({"totalTokens": 30129, "rawMaxTokens": 1_000_000}));
+    assert_eq!(a.salud.fraccion_contexto(), Some(0.030129));
 }

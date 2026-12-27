@@ -1,6 +1,9 @@
 //! Modelo de vista de la actividad de una sesión: lo que la UI pinta.
 //! Todo es serializable para poder enviarlo más adelante a un cliente remoto.
 
+use std::collections::BTreeMap;
+
+use claude_protocol::ModoPermisos;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -8,6 +11,45 @@ use serde_json::Value;
 /// subagente.
 pub type IdAgente = String;
 pub const PRINCIPAL: &str = "principal";
+
+/// Tiempo que algo estuvo parado esperando a que el usuario respondiera a un
+/// permiso o a una pregunta.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Espera {
+    pub acumulada_ms: u64,
+    /// Inicio de la espera en curso.
+    pub desde_ms: Option<u64>,
+}
+
+impl Espera {
+    pub(crate) fn poner(&mut self, esperando: bool, ms: u64) {
+        match (esperando, self.desde_ms) {
+            (true, None) => self.desde_ms = Some(ms),
+            (false, Some(desde)) => {
+                self.acumulada_ms += ms.saturating_sub(desde);
+                self.desde_ms = None;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn total_ms(&self, ahora_ms: u64) -> u64 {
+        self.acumulada_ms + self.desde_ms.map_or(0, |d| ahora_ms.saturating_sub(d))
+    }
+}
+
+/// Totales de una herramienta, incluidas las llamadas que ya salieron de
+/// memoria.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct TotalHerramienta {
+    pub llamadas: u64,
+    /// Llamadas que terminaron en error (no cuenta denegadas ni interrumpidas).
+    pub errores: u64,
+    /// Suma de las terminadas, sin la espera de permisos.
+    pub duracion_ms: u64,
+}
+
+pub type TotalesHerramientas = BTreeMap<String, TotalHerramienta>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum EstadoAgente {
@@ -34,6 +76,18 @@ pub struct Agente {
     pub llamadas_totales: u64,
     pub ultima_herramienta: Option<String>,
     pub resumen: Option<String>,
+    /// Tokens que ocupa ahora su conversación.
+    pub contexto_usado: u64,
+    /// Se conoce al terminar el primer turno que usa su modelo.
+    pub ventana_contexto: Option<u64>,
+    /// Costo acumulado, actualizado al terminar cada turno. Es un reparto: el
+    /// CLI solo da el costo por modelo, y aquí se divide según los tokens de
+    /// cada agente. La suma de todos es el costo de la sesión.
+    pub costo_estimado_usd: Option<f64>,
+    pub por_herramienta: TotalesHerramientas,
+    /// Corre sin bloquear a quien lo lanzó: sobrevive a `Interrumpir`.
+    pub segundo_plano: bool,
+    pub espera: Espera,
     pub inicio_ms: u64,
     pub fin_ms: Option<u64>,
 }
@@ -52,15 +106,22 @@ impl Agente {
             llamadas_totales: 0,
             ultima_herramienta: None,
             resumen: None,
+            contexto_usado: 0,
+            ventana_contexto: None,
+            costo_estimado_usd: None,
+            por_herramienta: BTreeMap::new(),
+            segundo_plano: false,
+            espera: Espera::default(),
             inicio_ms,
             fin_ms: None,
         }
     }
 
+    /// Sin contar el tiempo esperando permisos.
     pub fn duracion_ms(&self, ahora_ms: u64) -> u64 {
-        self.fin_ms
-            .unwrap_or(ahora_ms)
-            .saturating_sub(self.inicio_ms)
+        let fin = self.fin_ms.unwrap_or(ahora_ms);
+        fin.saturating_sub(self.inicio_ms)
+            .saturating_sub(self.espera.total_ms(fin))
     }
 }
 
@@ -113,15 +174,17 @@ pub struct Tarjeta {
     pub permiso: Option<String>,
     /// La llamada lanza un subagente cuyo `IdAgente` es este `id`.
     pub lanza_agente: bool,
+    pub espera: Espera,
     pub inicio_ms: u64,
     pub fin_ms: Option<u64>,
 }
 
 impl Tarjeta {
+    /// Sin contar el tiempo esperando permisos.
     pub fn duracion_ms(&self, ahora_ms: u64) -> u64 {
-        self.fin_ms
-            .unwrap_or(ahora_ms)
-            .saturating_sub(self.inicio_ms)
+        let fin = self.fin_ms.unwrap_or(ahora_ms);
+        fin.saturating_sub(self.inicio_ms)
+            .saturating_sub(self.espera.total_ms(fin))
     }
 
     /// Diff de `Edit`/`Write`/`MultiEdit` tal como lo calcula el CLI.
@@ -148,12 +211,27 @@ pub struct Permiso {
     pub preseleccionar_denegar: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Desenlace {
+    Completado,
+    /// Lo cortó el usuario; el CLI lo reporta igual que un error.
+    Interrumpido,
+    Error,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ResumenTurno {
     pub exito: bool,
+    pub desenlace: Desenlace,
     pub subtipo: String,
+    /// Sin contar `espera_ms`.
     pub duracion_ms: Option<u64>,
+    /// Tiempo parado esperando respuestas del usuario.
+    pub espera_ms: u64,
+    /// Acumulado de la sesión.
     pub costo_usd: Option<f64>,
+    /// Lo que añadió este turno.
+    pub costo_turno_usd: Option<f64>,
 }
 
 /// Una entrada de la línea de tiempo, en orden de llegada.
@@ -161,6 +239,8 @@ pub struct ResumenTurno {
 pub enum Entrada {
     Usuario {
         texto: String,
+        /// Nombres de los archivos adjuntos.
+        adjuntos: Vec<String>,
         ms: u64,
     },
     /// Instrucciones que un agente le pasa a un subagente.
@@ -193,7 +273,16 @@ pub enum Entrada {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Salud {
+    /// Modelo que respondió el último mensaje.
     pub modelo: Option<String>,
+    /// Modelo con el que está configurada la sesión. Puede no coincidir con
+    /// `modelo`: Haiku pasa a Sonnet en modo plan, y los plugins del usuario
+    /// pueden cambiar el modelo de cada turno o subagente.
+    pub modelo_sesion: Option<String>,
+    /// Modo de permisos vigente según el CLI.
+    pub modo_permisos: Option<ModoPermisos>,
+    /// Umbral vigente (fracción de la ventana) para enviar `/compact`.
+    pub autocompactar: Option<f64>,
     pub version_cli: Option<String>,
     /// Tokens de contexto del último mensaje del agente principal.
     pub contexto_usado: u64,

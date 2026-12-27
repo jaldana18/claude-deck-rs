@@ -19,7 +19,18 @@ conversación) con su estado. Reglas:
 | Presente, no historial: tope de llamadas por agente | Terminado | `LIMITE_LLAMADAS = 8`. |
 | Autocompactar | Terminado | `OpcionesDeck.autocompactar`. |
 | Pestañas que sobreviven al reinicio (`deck-store`, `Gestor`) | Terminado | Probado con el ejemplo `resurreccion`. |
-| Subagentes de turnos anteriores al retomar | En curso | Quién: subagente backend (pedido del usuario: terminar lo faltante). |
+| Subagentes de turnos anteriores al retomar | Terminado | Ver «Datos al retomar». |
+| Modo de permisos real | Terminado | `Salud::modo_permisos` y `Cambio::Modo`, también cuando lo cambia el CLI (al aprobar `ExitPlanMode`). El `Gestor` lo guarda para retomar, salvo `bypassPermissions`. |
+| Detener un subagente | Terminado | `Comando::DetenerAgente` (`stop_task`). `Interrumpir` ya no mata a los que siguen en segundo plano. |
+| Enviar un mensaje a un subagente | Encolado | Motivo: `claude` 2.1.358 lo rechaza por stdio («Unsupported control request subtype: send_task_message», captura `mensaje_subagente.jsonl`); un mensaje de usuario con `parent_tool_use_id` lo recibe el principal. Desbloquea: que el CLI acepte `send_task_message`. |
+| Adjuntos en el mensaje | Terminado | `Comando::EnviarConAdjuntos`: imágenes y PDF incrustados, el resto como `@"ruta"`. |
+| Cambiar el autocompactado en vivo | Terminado | `Comando::CambiarAutocompactado`; umbral vigente en `Salud::autocompactar`. |
+| Responder a `AskUserQuestion` | Terminado | `Decision::Responder`: viaja en `updatedInput.answers`; el CLI entrega las respuestas al modelo. |
+| Datos al retomar: costo, turnos, contexto y subagentes | Terminado | Subagentes desde `<sesión>/subagents/agent-*.jsonl`; costo de `cost-state`; ventana con `get_context_usage`. Transcripts de más de 32 MB: se repinta el final. |
+| Contexto, costo y herramientas por agente | Terminado | El costo por agente es un reparto por tokens: el CLI solo lo da por modelo. |
+| Turno interrumpido distinto de error, sin contar la espera | Terminado | `ResumenTurno::desenlace`, `espera_ms`, `costo_turno_usd`. |
+| Números de línea en el diff de un subagente | Terminado | El CLI no manda `tool_use_result` de los subagentes; el backend reconstruye el diff leyendo el archivo. Si el texto nuevo aparece varias veces o la edición solo borra, no hay diff. |
+| Modelo distinto del pedido | Terminado | No es del backend: ver «Modelo distinto del pedido» en `arquitectura-backend.md`. `Salud::modelo_sesion` permite mostrarlo. |
 | Panel de configuración por proyecto: escáner y activar/desactivar reversible (`deck-config`) | Terminado | Port de `configScanner.ts` + `configToggle.ts`, mismo formato en disco que la app Electron; 7 tests. |
 | Panel global de sesiones: `listar_sesiones()`, sesión ya abierta y renombrar | Terminado | Lee cabecera, cola y muestras; 47 sesiones reales (2 GB) en 0,33 s en debug. `Gestor::listar_sesiones`, `pestana_de_sesion`, `renombrar`, `titulo_automatico`; `titulo_manual` evita que un título automático pise el del usuario. |
 | Grafo de Git (`deck-git`) | Terminado | Port de `gitPanel.ts` (rama, cambios, log con carriles); 6 tests. |
@@ -47,7 +58,7 @@ conversación) con su estado. Reglas:
 | Atajos de la app Electron mejorados (Ctrl+Tab, Ctrl+1..9, hoja de atajos) y modo «Solo chat» | En curso | Quién: subagente frontend, misma prioridad que la paridad de UI. |
 | Centro de mando y chat amplio | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
 | Paleta de comandos, notificaciones de estado, modo bandeja | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
-| Ajustes de backend pedidos por el frontend (modo de permisos real, detener subagente, respuesta a AskUserQuestion, datos al retomar, costo por agente) | En curso | Quién: subagente backend (pedido del usuario: terminar lo faltante). |
+| Ajustes de backend pedidos por el frontend | Terminado | Backend listo (ver su tabla); falta consumirlos en la interfaz. |
 
 ## Decisiones
 - Se mantiene la estructura fija del diseño de Claude Deck 2 (chat + vista + barra lateral). Los paneles en mosaico del pedido original quedan descartados por decisión del usuario.

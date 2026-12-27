@@ -47,7 +47,19 @@ fn permiso(m: &[Mensaje]) -> (String, PermisoSolicitado) {
 
 #[test]
 fn todo_lo_capturado_se_interpreta() {
-    for f in ["basico.jsonl", "denegar.jsonl", "subagente.jsonl"] {
+    for f in [
+        "basico.jsonl",
+        "denegar.jsonl",
+        "subagente.jsonl",
+        "modo.jsonl",
+        "preguntar.jsonl",
+        "detener.jsonl",
+        "interrumpir_fondo.jsonl",
+        "interrumpir_herramienta.jsonl",
+        "editar_subagente.jsonl",
+        "mensaje_subagente.jsonl",
+        "autocompactar.jsonl",
+    ] {
         for m in salida(f) {
             if let Mensaje::Otro(o) = &m {
                 panic!("{f}: mensaje sin interpretar ({:?}): {}", o.motivo, o.valor);
@@ -121,9 +133,15 @@ fn las_peticiones_que_escribimos_coinciden_con_las_de_la_sonda() {
         .filter(|v| v["type"] == "control_request")
         .map(|v| &v["request"])
         .collect();
+    assert_eq!(peticiones[0]["subtype"], "initialize");
     assert_eq!(
-        *peticiones[0],
-        serde_json::to_value(PeticionControl::Initialize).unwrap()
+        serde_json::to_value(PeticionControl::Initialize {
+            reenviar_texto_subagentes: true,
+            detener_por_tarea: true
+        })
+        .unwrap(),
+        serde_json::json!({"subtype": "initialize", "forwardSubagentText": true,
+            "perTaskStopAffordance": true})
     );
     assert_eq!(
         *peticiones[1],
@@ -246,4 +264,43 @@ fn nombres_mcp() {
         Some(("azure-devops", "wit_query"))
     );
     assert_eq!(claude_protocol::herramienta_mcp("Bash"), None);
+}
+
+#[test]
+fn la_respuesta_a_una_pregunta_es_la_que_acepta_el_cli() {
+    let (request_id, p) = permiso(&salida("preguntar.jsonl"));
+    assert_eq!(p.tool_name, "AskUserQuestion");
+    let enviada = cargar("preguntar.jsonl")
+        .into_iter()
+        .find(|l| l.dir == "in" && l.msg["type"] == "control_response")
+        .unwrap()
+        .msg;
+    assert_eq!(enviada["response"]["request_id"], request_id.as_str());
+    let respuesta = &enviada["response"]["response"];
+    let respuestas = respuesta["updatedInput"]["answers"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(p, r)| (p.clone(), r.as_str().unwrap().to_owned()));
+    let decision = DecisionPermiso::responder_preguntas(&p, respuestas);
+    assert_eq!(decision.a_json(&p), *respuesta);
+}
+
+/// El CLI 2.1.358 no deja escribir a un subagente por el protocolo: si esta
+/// captura cambia al actualizarlo, se puede ofrecer el comando.
+#[test]
+fn enviar_un_mensaje_a_un_subagente_no_esta_soportado() {
+    let rechazos: Vec<String> = salida("mensaje_subagente.jsonl")
+        .into_iter()
+        .filter_map(|m| match m {
+            Mensaje::RespuestaControl(r) => r.resultado.err(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rechazos.len(), 4);
+    assert!(
+        rechazos
+            .iter()
+            .any(|e| e == "Unsupported control request subtype: send_task_message")
+    );
 }

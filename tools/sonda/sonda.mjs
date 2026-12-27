@@ -4,7 +4,8 @@
 //
 // Uso: node sonda.mjs <escenario> <archivo-salida.jsonl>
 // Escenarios: basico | denegar | editar | mcp | subagente | modo | preguntar |
-// imagen | detener | mensaje_subagente | autocompactar | editar_subagente | modelo
+// imagen | detener | mensaje_subagente | autocompactar | editar_subagente | modelo |
+// retomar | interrumpir_fondo | interrumpir_herramienta | imagen_grande
 //
 // SONDA_FUENTES cambia --setting-sources y SONDA_RESUME retoma una sesión
 // (con SONDA_CWD, la carpeta donde empezó).
@@ -215,6 +216,51 @@ const escenarios = {
     await control({ subtype: 'initialize' })
     usuario('Lanza dos subagentes con la herramienta Agent, sin indicar "model": uno Explore y otro general-purpose. Cada uno debe responder solo "ok" sin usar herramientas. Luego responde "listo".')
     await resultado()
+  },
+  async retomar() {
+    await control({ subtype: 'initialize' })
+    await control({ subtype: 'get_context_usage', detail: 'summary' })
+    usuario('Responde solo "ok".')
+    await resultado()
+  },
+  async interrumpir_fondo() {
+    await control({ subtype: 'initialize', perTaskStopAffordance: true })
+    usuario('Lanza un subagente general-purpose (herramienta Agent, run_in_background true) que ejecute con Bash "sleep 12" y responda "fin". En cuanto lo lances, escribe los números del 1 al 300 en palabras, uno por línea.')
+    await esperar((m) => m.type === 'system' && m.subtype === 'task_started' && m.task_type === 'local_agent')
+    await esperar((m) => m.type === 'stream_event' && m.event?.delta?.type === 'text_delta')
+    await control({ subtype: 'interrupt' })
+    await resultado()
+    await esperar((m) => m.type === 'system' && m.subtype === 'task_notification', 40_000)
+    await resultado()
+  },
+  async interrumpir_herramienta() {
+    await control({ subtype: 'initialize' })
+    usuario('Ejecuta con Bash, en primer plano, "sleep 30".')
+    await esperar((m) => m.type === 'assistant' && JSON.stringify(m.message.content).includes('"Bash"'))
+    await new Promise((r) => setTimeout(r, 2500))
+    await control({ subtype: 'interrupt' })
+    await resultado()
+  },
+  async imagen_grande() {
+    // Ruido de 2600×2600: ~20 MB sin compresión útil, por encima del límite de la API.
+    const { deflateSync, crc32 } = await import('node:zlib')
+    const { randomBytes } = await import('node:crypto')
+    const trozo = (tipo, datos) => {
+      const cuerpo = Buffer.concat([Buffer.from(tipo), datos])
+      const largo = Buffer.alloc(4); largo.writeUInt32BE(datos.length)
+      const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(cuerpo))
+      return Buffer.concat([largo, cuerpo, crc])
+    }
+    const n = 2600
+    const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(n, 0); ihdr.writeUInt32BE(n, 4); ihdr[8] = 8; ihdr[9] = 2
+    const filas = Array.from({ length: n }, () => Buffer.concat([Buffer.from([0]), randomBytes(n * 3)]))
+    const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), trozo('IHDR', ihdr), trozo('IDAT', deflateSync(Buffer.concat(filas))), trozo('IEND', Buffer.alloc(0))])
+    await control({ subtype: 'initialize' })
+    enviar({ type: 'user', session_id: '', parent_tool_use_id: null, message: { role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png.toString('base64') } },
+      { type: 'text', text: 'Describe la imagen en cinco palabras.' }
+    ] } })
+    await resultado()
   }
 }
 
@@ -229,7 +275,7 @@ try {
   // La respuesta de `initialize` trae la cuenta (email y organización): los
   // fixtures van a git, así que cualquier email se sustituye.
   const anonimizar = (s) => s.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, 'usuario@ejemplo.com')
-    .replace(/("(?:accountUuid|organizationUuid|organization|organizationName|uuid_cuenta)":)"[^"]*"/g, '$1"anonimo"')
+    .replace(/("(?:accountUuid|organizationUuid|organization|organizationName|organization_uuid|stored_login_organization_uuid)":)"[^"]*"/g, '$1"anonimo"')
   writeFileSync(salida, lineas.map((l) => anonimizar(JSON.stringify(l))).join('\n') + '\n')
   const tipos = lineas.map((l) => `${l.dir}:${l.msg?.type ?? ''}${l.msg?.subtype ? '/' + l.msg.subtype : ''}${l.msg?.request?.subtype ? '/' + l.msg.request.subtype : ''}`)
   const resumen = {}
