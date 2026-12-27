@@ -95,6 +95,8 @@ fn iniciar(
     let (gestor, apartado, eventos) = Deck::crear_gestor(store, cx)?;
     cx.set_global(app::tema_de(&gestor.estado().ajustes));
 
+    // Para pruebas: la ventana se queda detrás de todo y no toma el foco.
+    let al_fondo = std::env::var_os("DECK_SIN_FOCO").is_some();
     let opciones = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -107,6 +109,8 @@ fn iniciar(
             appears_transparent: true,
             traffic_light_position: None,
         }),
+        focus: !al_fondo,
+        show: !al_fondo,
         ..Default::default()
     };
     let ventana = cx.open_window(opciones, move |window, cx| {
@@ -129,15 +133,21 @@ fn iniciar(
         window.on_window_should_close(cx, move |_, cx| d.update(cx, |d, cx| d.cerrar_ventana(cx)));
         deck
     });
-    cx.spawn(async move |cx| {
-        if let Err(e) = ventana.await {
+    cx.spawn(async move |cx| match ventana.await {
+        Ok(v) if al_fondo => {
+            v.update(cx, |d, _, _| bandeja::dejar_al_fondo(d.hwnd)).ok();
+        }
+        Ok(_) => {}
+        Err(e) => {
             eprintln!("no se pudo abrir la ventana: {e}");
             cx.update(|cx| cx.quit());
         }
     })
     .detach();
     cx.on_window_closed(|cx, _| cx.quit()).detach();
-    cx.activate(true);
+    if !al_fondo {
+        cx.activate(true);
+    }
     Ok(())
 }
 

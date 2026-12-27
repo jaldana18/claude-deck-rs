@@ -224,7 +224,8 @@ impl Deck {
                             .child(p.titulo.clone()),
                     )
                     .child(
-                        mono(carpeta(p))
+                        div()
+                            .child(crate::pestanas::detalle(p))
                             .truncate()
                             .text_size(px(12.))
                             .text_color(t.texto_2),
@@ -482,7 +483,8 @@ impl Deck {
                             .child(p.titulo.clone()),
                     )
                     .child(
-                        mono(carpeta(p))
+                        div()
+                            .child(crate::pestanas::detalle(p))
                             .truncate()
                             .text_size(px(12.))
                             .text_color(t.texto_2),

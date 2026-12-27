@@ -27,6 +27,7 @@ use crate::configuracion::Configuracion;
 use crate::consolas::Tui;
 use crate::importar::{self, PorConfirmar};
 use crate::markdown;
+use crate::pestanas;
 use crate::presentacion::{self as pr, Fila, Linea, Tipo, Vista as Vistazo};
 use crate::ramas::{self, Repositorio};
 use crate::rastreo::Rastreo;
@@ -79,6 +80,8 @@ pub enum Menu {
     Respaldo,
     /// Menú contextual de una pestaña, donde se hizo clic.
     Pestana(usize, Point<Pixels>),
+    /// Las pestañas que no caben en la barra.
+    MasPestanas(Point<Pixels>),
     /// Modelos con los que repetir el turno que acaba en esa entrada.
     Reintentar(usize),
 }
@@ -198,7 +201,11 @@ const GUARDAR_HISTORIAL: u64 = 15;
 
 pub struct Pestana {
     pub id: String,
+    /// Lo que se lee en la barra: el nombre que puso el usuario o la carpeta,
+    /// numerada si se repite.
     pub titulo: String,
+    /// De qué va la conversación.
+    pub tema: Option<String>,
     /// Lo puso el usuario: no se deduce de la conversación.
     pub titulo_manual: bool,
     pub cwd: PathBuf,
@@ -298,7 +305,12 @@ impl Pestana {
         lista.set_follow_mode(FollowMode::Tail);
         Pestana {
             id: g.id.clone(),
-            titulo: g.titulo.clone(),
+            titulo: if g.titulo_manual {
+                g.titulo.clone()
+            } else {
+                pestanas::nombre_carpeta(&g.cwd)
+            },
+            tema: pestanas::tema_guardado(g),
             titulo_manual: g.titulo_manual,
             cwd: g.cwd.clone(),
             sesion: None,
@@ -564,11 +576,11 @@ pub struct Deck {
 
     /// Ids de pestaña, de la usada más recientemente a la que menos.
     pub recientes: Vec<String>,
-    /// Con Ctrl Tab abierto, posición en el orden de uso.
-    pub cambiador: Option<usize>,
+    pub transicion: Option<pestanas::Transicion>,
+    /// Dónde quedó pintado el indicador de la pestaña activa.
+    pub indicador: std::cell::Cell<Option<f32>>,
     pub cerradas: Vec<PestanaGuardada>,
     pub renombrando: Option<Renombrando>,
-    pub barra: ScrollHandle,
     /// Las pestañas nuevas empiezan en «Solo chat».
     pub solo_chat_nuevas: bool,
     /// Pestaña cuyo proceso acaba de cerrarse para volver a lanzarlo.
@@ -694,10 +706,10 @@ impl Deck {
             ventana_activa: window.is_window_active(),
             hwnd: manija(window),
             recientes: Vec::new(),
-            cambiador: None,
+            transicion: None,
+            indicador: Default::default(),
             cerradas: Vec::new(),
             renombrando: None,
-            barra: ScrollHandle::new(),
             solo_chat_nuevas: ajustes
                 .get("solo_chat")
                 .and_then(Value::as_bool)
@@ -765,7 +777,6 @@ impl Deck {
         // Recién importadas, v1 puede seguir abierta con ellas: no se despierta
         // ninguna hasta que el usuario lo pida.
         let estrenada = importado.is_some();
-        d.barra.scroll_to_item(d.activa);
         d.aviso = d.aviso.take().or(importado);
         d.enfocar(window, cx);
         if let Some(c) = carpeta {
@@ -977,12 +988,27 @@ impl Deck {
         if i >= self.pestanas.len() {
             return;
         }
+        self.mostrar_pestana(i);
+        self.asentar_pestana(cx);
+        self.enfocar(window, cx);
+        cx.notify();
+    }
+
+    pub fn mostrar_pestana(&mut self, i: usize) {
+        if i != self.activa || self.centro {
+            self.transicion = Some(pestanas::Transicion::desde(self.indicador.get()));
+        }
         self.activa = i;
         self.centro = false;
         self.menu = None;
-        self.cambiador = None;
-        self.barra.scroll_to_item(i);
-        let id = self.pestanas[i].id.clone();
+    }
+
+    /// Lo que cuesta de elegir una pestaña: guardarla como última y, si es una
+    /// terminal en pausa, lanzarla.
+    pub fn asentar_pestana(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.actual().map(|p| p.id.clone()) else {
+            return;
+        };
         self.recientes.retain(|x| *x != id);
         self.recientes.insert(0, id.clone());
         self.persistir(|e| {
@@ -995,8 +1021,6 @@ impl Deck {
         self.podar_avisos();
         self.al_abrir_panel(cx);
         self.al_mostrar(&id, true, cx);
-        self.enfocar(window, cx);
-        cx.notify();
     }
 
     pub fn ir_a_pestana(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1075,11 +1099,6 @@ impl Deck {
         let ms = ahora_ms();
         let g = PestanaGuardada {
             id: format!("p{ms}-{}", self.pestanas.len()),
-            titulo: if g.titulo.is_empty() {
-                nombre.clone()
-            } else {
-                g.titulo.clone()
-            },
             creada_ms: ms,
             ..g
         };
@@ -1088,7 +1107,6 @@ impl Deck {
             .push(Pestana::nueva(&g, Vista::Flujo, solo_chat, cx));
         self.activa = self.pestanas.len() - 1;
         self.centro = false;
-        self.barra.scroll_to_item(self.activa);
         let id = g.id.clone();
         self.recientes.insert(0, id.clone());
         self.persistir(|e| {
@@ -1638,7 +1656,7 @@ impl Deck {
         if self.renombrando.take().is_some() || self.capa.take().is_some() {
             return self.enfocar(window, cx);
         }
-        if self.cambiador.take().is_some() || self.menu.take().is_some() {
+        if self.menu.take().is_some() {
             return;
         }
         if std::mem::take(&mut self.centro) {

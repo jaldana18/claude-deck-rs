@@ -39,7 +39,6 @@ fn buscar(ruta: &str) -> Option<&'static [u8]> {
         "ui/izquierda.svg" => ui!("izquierda.svg"),
         "ui/abajo.svg" => ui!("abajo.svg"),
         "ui/cerrar.svg" => ui!("cerrar.svg"),
-        "ui/pausa.svg" => ui!("pausa.svg"),
         "ui/minimizar.svg" => ui!("minimizar.svg"),
         "ui/maximizar.svg" => ui!("maximizar.svg"),
         "ui/restaurar.svg" => ui!("restaurar.svg"),
@@ -54,6 +53,7 @@ fn buscar(ruta: &str) -> Option<&'static [u8]> {
         "ui/sesiones.svg" => ui!("sesiones.svg"),
         "ui/solo.svg" => ui!("solo.svg"),
         "ui/copiar.svg" => ui!("copiar.svg"),
+        "ui/punto.svg" => ui!("punto.svg"),
         "ui/logo.svg" => ui!("logo.svg"),
         _ => return None,
     })

@@ -432,7 +432,6 @@ impl Deck {
                 .gap(espacio::E4)
                 .text_size(px(texto::META.0))
                 .text_color(t.texto_2)
-                .child(icono("ui/pausa.svg", 10., t.texto_2))
                 .child(div().flex_1().min_w_0().child(texto))
                 .when(p.dormida && p.sesion.is_some(), |d| {
                     d.child(

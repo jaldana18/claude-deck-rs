@@ -49,7 +49,6 @@ impl FilaCapa {
 impl Deck {
     pub fn alternar_capa(&mut self, capa: Capa, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
-        self.cambiador = None;
         self.renombrando = None;
         cx.notify();
         if self.capa == Some(capa) {
@@ -142,7 +141,16 @@ impl Deck {
             .iter()
             .enumerate()
             .filter(|(i, p)| {
-                *i != self.activa && pr::coincide(&format!("{} {}", p.titulo, carpeta(p)), q)
+                *i != self.activa
+                    && pr::coincide(
+                        &format!(
+                            "{} {} {}",
+                            p.titulo,
+                            carpeta(p),
+                            p.tema.as_deref().unwrap_or_default()
+                        ),
+                        q,
+                    )
             })
             .map(|(i, _)| FilaCapa::Pestana(i))
             .collect();
@@ -448,7 +456,7 @@ impl Deck {
                 let (e, nombre) = p.estado();
                 fila.child(simbolo(e, 14., &t, cx))
                     .child(principal(p.titulo.clone()))
-                    .child(nota(carpeta(p)))
+                    .children(p.tema.clone().map(|x| nota(pr::acortar(&x, 60))))
                     .child(nota(nombre.into()).text_color(t.estado(e)))
             }
             FilaCapa::Snippet(id) => {

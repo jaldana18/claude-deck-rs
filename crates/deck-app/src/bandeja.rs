@@ -37,13 +37,7 @@ static BARRA_NUEVA: AtomicU32 = AtomicU32::new(0);
 
 /// `None` si ya hay otra copia con los mismos datos; se le pide que se muestre.
 pub fn iniciar(datos: &Path) -> Option<Receiver<DeBandeja>> {
-    let clave = datos
-        .to_string_lossy()
-        .to_lowercase()
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-            (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
-        });
+    let clave = clave(datos);
     let mensaje = ancho(&format!("ClaudeDeckRS-traer-{clave:x}"));
     let cerrojo = ancho(&format!("Local\\ClaudeDeckRS-{clave:x}"));
     // SAFETY: cadenas terminadas en cero que viven durante cada llamada. El
@@ -283,6 +277,28 @@ pub fn ocultar(principal: isize) {
     unsafe { ShowWindow(principal as HWND, SW_HIDE) };
 }
 
+pub fn dejar_al_fondo(principal: isize) {
+    // SAFETY: solo cambia el estilo y la capa de una ventana propia.
+    unsafe {
+        // Ni un clic ni que se cierre la de delante la activan.
+        let estilo = GetWindowLongPtrW(principal as HWND, GWL_EXSTYLE);
+        SetWindowLongPtrW(
+            principal as HWND,
+            GWL_EXSTYLE,
+            estilo | WS_EX_NOACTIVATE as isize,
+        );
+        SetWindowPos(
+            principal as HWND,
+            HWND_BOTTOM,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        )
+    };
+}
+
 pub fn mostrar(principal: isize) {
     let v = principal as HWND;
     // SAFETY: como en `ocultar`.
@@ -318,6 +334,21 @@ fn copiar(destino: &mut [u16], s: &str) {
     destino[n] = 0;
 }
 
+/// Distingue la instancia por su carpeta de datos: dos carpetas son dos apps
+/// que no se llaman entre sí.
+fn clave(datos: &Path) -> u64 {
+    std::path::absolute(datos)
+        .unwrap_or_else(|_| datos.to_owned())
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,5 +364,12 @@ mod tests {
     #[test]
     fn el_icono_se_puede_crear() {
         assert_ne!(icono(16), 0);
+    }
+
+    #[test]
+    fn cada_carpeta_de_datos_es_una_instancia() {
+        let real = clave(Path::new(r"C:\U\AppData\Roaming\ClaudeDeckRS"));
+        assert_ne!(real, clave(Path::new(r"C:\U\AppData\Local\Temp\datos")));
+        assert_eq!(real, clave(Path::new("c:/u/appdata/roaming/ClaudeDeckRS/")));
     }
 }

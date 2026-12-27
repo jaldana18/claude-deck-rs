@@ -263,13 +263,7 @@ impl Deck {
     ) -> Div {
         let mut camino = div().flex().items_center().gap(px(7.)).min_w_0();
         match abierto {
-            None => {
-                camino = camino.child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Sesión completa"),
-                )
-            }
+            None => {}
             Some(g) => {
                 let mut cadena = vec![g];
                 while let Some(x) = cadena
@@ -323,53 +317,36 @@ impl Deck {
             .child(camino)
             .child(div().flex_1())
             .children(abierto.and_then(|g| self.boton_detener(a, g, t, cx)))
-            .when(abierto.is_none(), |d| d.child(self.cifras(p, a, t)))
+            .when(abierto.is_none(), |d| d.children(self.cifras(p, a, t)))
     }
 
     /// Totales por tipo. Tras retomar, de las llamadas viejas solo se sabe
     /// cuántas fueron.
-    fn cifras(&self, p: &Pestana, a: &Actividad, t: &Tema) -> Div {
+    fn cifras(&self, p: &Pestana, a: &Actividad, t: &Tema) -> Option<Stateful<Div>> {
         let cuantas = |tipo: Tipo| p.vistazos.values().filter(|v| v.tipo == tipo).count();
         let total: u64 = a.agentes.iter().map(|g| g.llamadas_totales).sum();
-        let previas = (total as usize).saturating_sub(p.vistazos.len());
-        div()
-            .flex()
-            .flex_wrap()
-            .justify_end()
-            .h(px(18.))
-            .overflow_hidden()
-            .min_w_0()
-            .gap(px(14.))
-            .text_size(px(12.))
-            .text_color(t.texto_2)
-            .children(
-                [Tipo::Mcp, Tipo::Api, Tipo::Bash, Tipo::Archivo]
-                    .into_iter()
-                    .map(|tipo| (tipo, cuantas(tipo)))
-                    .filter(|(_, n)| *n > 0)
-                    .map(|(tipo, n)| {
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(ficha(tipo, 18., t))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.texto)
-                                    .child(n.to_string()),
-                            )
-                            .child(tipo.nombre())
-                    }),
-            )
-            .when(previas > 0, |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .child(pr::plural(previas, "anterior", "anteriores")),
-                )
-            })
+        let total = (total as usize).max(p.vistazos.len());
+        if total == 0 {
+            return None;
+        }
+        let mut detalle: Vec<String> = [Tipo::Mcp, Tipo::Api, Tipo::Bash, Tipo::Archivo]
+            .into_iter()
+            .map(|tipo| (tipo, cuantas(tipo)))
+            .filter(|(_, n)| *n > 0)
+            .map(|(tipo, n)| format!("{}: {n}", tipo.nombre()))
+            .collect();
+        if total > p.vistazos.len() {
+            detalle.push(format!("Anteriores: {}", total - p.vistazos.len()));
+        }
+        Some(
+            div()
+                .id("cifras")
+                .flex_none()
+                .text_size(px(12.))
+                .text_color(t.texto_2)
+                .child(pr::plural(total, "llamada", "llamadas"))
+                .tooltip(pista_de(detalle.join("\n"))),
+        )
     }
 
     // ------------------------------------------------------------ árbol

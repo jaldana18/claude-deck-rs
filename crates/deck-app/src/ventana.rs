@@ -17,7 +17,9 @@ const BARRA_LATERAL: f32 = 60.;
 impl Render for Deck {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.global::<Tema>();
-        let titulo = self.barra_titulo(&t, window, cx);
+        self.nombrar();
+        let avance = self.avance_transicion(window, cx);
+        let titulo = self.barra_titulo(avance, &t, window, cx);
         let cuerpo = match self.actual() {
             _ if self.centro => self.vista_centro(&t, cx).into_any_element(),
             Some(p) => self.cuerpo(p, &t, window, cx).into_any_element(),
@@ -46,11 +48,6 @@ impl Render for Deck {
             .text_size(px(13.))
             .line_height(px(18.))
             .on_action(cx.listener(|d, e: &Ejecutar, w, cx| d.ejecutar(e.0, w, cx)))
-            .on_modifiers_changed(cx.listener(|d, e: &ModifiersChangedEvent, w, cx| {
-                if !e.control {
-                    d.soltar_ctrl(w, cx)
-                }
-            }))
             .when(self.arrastrando, |d| {
                 d.cursor_col_resize()
                     .on_mouse_move(cx.listener(|d, e: &MouseMoveEvent, _, cx| {
@@ -78,7 +75,15 @@ impl Render for Deck {
                     ),
                 )
             }))
-            .child(cuerpo)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .opacity(0.3 + 0.7 * avance)
+                    .child(cuerpo),
+            )
             .child(self.barra_estado(&t))
             // Un clic fuera del menú solo lo cierra; no llega a lo que tapa.
             .when(self.menu.is_some(), |d| {
@@ -102,12 +107,9 @@ impl Render for Deck {
                     .map(|a| deferred(a).with_priority(2)),
             )
             .children(self.menu_pestana(&t, cx))
+            .children(self.menu_mas_pestanas(self.sitio_pestanas(window).0, &t, cx))
             .children(
                 self.vista_capa(&t, cx)
-                    .map(|c| deferred(c).with_priority(3)),
-            )
-            .children(
-                self.vista_cambiador(&t, cx)
                     .map(|c| deferred(c).with_priority(3)),
             )
     }
@@ -128,9 +130,25 @@ pub fn franja_aviso(t: &Tema, texto: impl Into<SharedString>) -> Div {
         .child(div().flex_1().min_w_0().child(texto.into()))
 }
 
+/// Lo que ocupan en la barra de título el logo, el botón de pestaña nueva y la
+/// franja para arrastrar, a la izquierda, y los botones de la derecha.
+const FIJO_IZQUIERDA: f32 = 46. + 38. + 40.;
+const FIJO_DERECHA: f32 = 538.;
+/// Lo que se gana dejando el buscador en su icono.
+const BUSCADOR: f32 = 148.;
+
 impl Deck {
-    fn barra_titulo(&self, t: &Tema, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// Ancho para las pestañas, y si para dárselo se encoge el buscador.
+    fn sitio_pestanas(&self, window: &Window) -> (f32, bool) {
+        let total = f32::from(window.viewport_size().width);
+        let ancho = total - FIJO_IZQUIERDA - FIJO_DERECHA;
+        let compacta = ancho / (self.pestanas.len().max(1) as f32) < 150.;
+        (ancho + if compacta { BUSCADOR } else { 0. }, compacta)
+    }
+
+    fn barra_titulo(&self, avance: f32, t: &Tema, window: &Window, cx: &mut Context<Self>) -> Div {
         let maximizada = window.is_maximized();
+        let (ancho, compacta) = self.sitio_pestanas(window);
         let control = |id: &'static str, ruta: &'static str, area: WindowControlArea| {
             let cerrar = area == WindowControlArea::Close;
             let hover = t.hover;
@@ -146,12 +164,21 @@ impl Deck {
                 .child(icono(ruta, 10., t.texto))
         };
         div()
+            .relative()
             .h(px(40.))
             .flex_none()
             .flex()
             .bg(t.barra)
-            .border_b_1()
-            .border_color(t.borde)
+            // No es un borde: se pintaría encima de la pestaña activa.
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(1.))
+                    .bg(t.borde),
+            )
             .child(
                 div()
                     .w(px(46.))
@@ -162,7 +189,7 @@ impl Deck {
                     .window_control_area(WindowControlArea::Drag)
                     .child(icono("ui/logo.svg", 18., t.acento)),
             )
-            .child(self.barra_pestanas(t, cx))
+            .child(self.barra_pestanas(ancho, avance, t, cx))
             .child(
                 div().flex().items_center().px(px(4.)).child(
                     boton_icono("nueva", "ui/mas.svg", 12., "Abrir proyecto (Ctrl T)", t)
@@ -237,8 +264,18 @@ impl Deck {
                             .cursor_pointer()
                             .hover(|s| s.bg(t.hover))
                             .text_color(t.texto_2)
-                            .child("Buscar o ejecutar")
-                            .child(mono("Ctrl K").text_size(px(11.)))
+                            .map(|d| {
+                                if compacta {
+                                    d.w(px(28.))
+                                        .px_0()
+                                        .justify_center()
+                                        .child(icono("ui/buscar.svg", 14., t.texto_2))
+                                        .tooltip(pista_de("Buscar o ejecutar (Ctrl K)"))
+                                } else {
+                                    d.child("Buscar o ejecutar")
+                                        .child(mono("Ctrl K").text_size(px(11.)))
+                                }
+                            })
                             .on_click(
                                 cx.listener(|d, _, w, cx| d.alternar_capa(Capa::Paleta, w, cx)),
                             ),
@@ -522,7 +559,7 @@ impl Deck {
             }))
             .children(self.actual().map(|p| {
                 div().flex_none().child(match (&p.sesion, p.parada) {
-                    _ if p.dormida && p.con_historia => "En pausa · se reanuda al escribir",
+                    _ if p.dormida && p.con_historia => "En pausa",
                     _ if p.dormida => "Se inicia al escribir",
                     (_, true) => "Sesión detenida",
                     (None, _) if p.tui.is_none() => "Retomando la sesión…",

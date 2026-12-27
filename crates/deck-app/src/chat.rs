@@ -79,14 +79,9 @@ impl Deck {
                             .text_size(px(16.))
                             .line_height(px(22.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(p.titulo.clone()),
+                            .child(p.tema.clone().unwrap_or_else(|| p.titulo.clone())),
                     )
-                    .children(a.map(|a| a.salud.turnos).filter(|n| *n > 0).map(|n| {
-                        mono(pr::plural(n as usize, "turno", "turnos"))
-                            .flex_none()
-                            .text_size(px(12.))
-                            .text_color(t.texto_2)
-                    }))
+                    .children(a.and_then(|a| self.resumen_sesion(p, a, t)))
                     .child(
                         boton_icono(
                             "buscar-chat",
@@ -237,6 +232,39 @@ impl Deck {
                             d.on_click(cx.listener(|d, _, _, cx| d.reiniciar(cx)))
                         }),
                 ),
+        )
+    }
+
+    /// Lo gastado, y si la sesión no usa la configuración del usuario. El
+    /// resto va en la pista.
+    fn resumen_sesion(&self, p: &Pestana, a: &Actividad, t: &Tema) -> Option<Stateful<Div>> {
+        let global = self.gestor.estado().prefs(&p.cwd).usa_config_global;
+        let costo = Some(a.salud.costo_usd).filter(|c| *c >= 0.005);
+        let mut partes = Vec::new();
+        if !global {
+            partes.push("sin config. global".to_owned());
+        }
+        partes.extend(costo.map(pr::costo));
+        if partes.is_empty() {
+            return None;
+        }
+        let pista = format!(
+            "Costo estimado de la sesión, {}\n{}",
+            pr::plural(a.salud.turnos as usize, "turno", "turnos"),
+            if global {
+                "Usa tu configuración global de ~/.claude"
+            } else {
+                "Solo usa la configuración del proyecto"
+            }
+        );
+        Some(
+            div()
+                .id("resumen-sesion")
+                .flex_none()
+                .text_size(px(12.))
+                .text_color(t.texto_2)
+                .child(partes.join(" · "))
+                .tooltip(pista_de(pista)),
         )
     }
 

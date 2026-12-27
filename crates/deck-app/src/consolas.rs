@@ -177,14 +177,10 @@ impl Deck {
             || t.eq_ignore_ascii_case("claude code")
             || t.to_lowercase().contains("powershell");
         let Some(p) = self.pestana_de(id) else { return };
-        if ajeno || p.titulo_manual || p.titulo == t {
+        if ajeno || p.tema.as_deref() == Some(t) {
             return;
         }
-        p.titulo = pr::acortar(t, crate::pestanas::TITULO_MAX);
-        let t = p.titulo.clone();
-        if let Err(e) = self.gestor.titulo_automatico(id, &t) {
-            self.aviso = Some(e.to_string());
-        }
+        self.fijar_tema(id, pr::acortar(t, crate::pestanas::TITULO_MAX));
         cx.notify();
     }
 

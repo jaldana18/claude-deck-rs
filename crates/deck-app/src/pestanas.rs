@@ -1,5 +1,8 @@
-//! Barra de pestañas: ancho fijo, renombrar en el sitio, menú contextual y
+//! Barra de pestañas: reparto del ancho, renombrar en el sitio, menú contextual y
 //! cambio por orden de uso.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use deck_store::PestanaGuardada;
 use gpui::{prelude::*, *};
@@ -7,32 +10,167 @@ use gpui::{prelude::*, *};
 use crate::app::{Capa, Deck, Menu, Pestana, Renombrando};
 use crate::campo::{Campo, EventoCampo};
 use crate::componentes::*;
-use crate::presentacion::{self as pr, plural};
+use crate::presentacion as pr;
 use crate::tema::{Estado, Tema, radio, texto};
 
-const ANCHO: f32 = 196.;
+const ANCHO_MAX: f32 = 180.;
+const ANCHO_MIN: f32 = 90.;
+const HUECO: f32 = 2.;
+/// Desde aquí la activa enseña siempre su botón de cerrar.
+const CON_CERRAR: f32 = 140.;
+/// El botón «+N» con su hueco.
+const ANCHO_MAS: f32 = 48.;
 pub const TITULO_MAX: usize = 80;
 
+#[derive(Debug, PartialEq)]
+pub struct Reparto {
+    pub ancho: f32,
+    pub desde: usize,
+    pub cuantas: usize,
+}
+
+impl Reparto {
+    fn se_ve(&self, i: usize) -> bool {
+        (self.desde..self.desde + self.cuantas).contains(&i)
+    }
+}
+
+/// Encoge las pestañas hasta que quepan todas; si ni al mínimo caben, enseña
+/// una tanda que siempre incluye la activa.
+pub fn repartir(disponible: f32, total: usize, activa: usize) -> Reparto {
+    let cada = disponible / total.max(1) as f32 - HUECO;
+    if cada >= ANCHO_MIN || total <= 1 {
+        return Reparto {
+            ancho: cada.clamp(ANCHO_MIN, ANCHO_MAX).floor(),
+            desde: 0,
+            cuantas: total,
+        };
+    }
+    let sitio = disponible - ANCHO_MAS;
+    let cuantas = ((sitio / (ANCHO_MIN + HUECO)) as usize).clamp(1, total - 1);
+    Reparto {
+        ancho: (sitio / cuantas as f32 - HUECO)
+            .clamp(ANCHO_MIN, ANCHO_MAX)
+            .floor(),
+        desde: (activa + 1).saturating_sub(cuantas),
+        cuantas,
+    }
+}
+
+/// «factura», «factura · 2»… Las que tienen nombre propio (`None`) no cuentan.
+fn numerar(carpetas: &[Option<String>]) -> Vec<Option<String>> {
+    carpetas
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let c = c.as_ref()?;
+            let igual = |x: &&Option<String>| {
+                x.as_ref()
+                    .is_some_and(|x| x.to_lowercase() == c.to_lowercase())
+            };
+            Some(match carpetas[..i].iter().filter(igual).count() {
+                0 => c.clone(),
+                n => format!("{c} · {}", n + 1),
+            })
+        })
+        .collect()
+}
+
+/// El título deducido que quedó guardado. Los que solo repiten la carpeta, con
+/// o sin número, no dicen de qué va.
+pub fn tema_guardado(g: &PestanaGuardada) -> Option<String> {
+    let base = nombre_carpeta(&g.cwd);
+    let resto = g.titulo.strip_prefix(&base).unwrap_or(&g.titulo);
+    let numero = resto.trim().chars().all(|c| c.is_ascii_digit());
+    (!g.titulo_manual && !numero).then(|| g.titulo.clone())
+}
+
+/// Un punto basta en la barra: el estado con palabras va en la pista.
+fn punto(e: Estado, t: &Tema, cx: &App) -> Svg {
+    let (lado, color) = match e {
+        Estado::Ejecutando | Estado::Pensando => (8., t.ejecutando),
+        Estado::EsperaPermiso | Estado::Error => (9., t.estado(e)),
+        Estado::Terminado => (7., t.terminado),
+        Estado::EnCola => (7., t.borde_fuerte),
+    };
+    let s = icono("ui/punto.svg", lado, color);
+    let late = matches!(
+        e,
+        Estado::Ejecutando | Estado::Pensando | Estado::EsperaPermiso
+    );
+    if !late || cx.reduce_motion() {
+        return s;
+    }
+    s.with_timed_transformation(
+        TimedTransformation::new(Duration::from_millis(900))
+            .from(Transformation::alpha(1.))
+            .to(Transformation::alpha(0.4))
+            .alternate()
+            .with_max_fps(30.),
+    )
+}
+
+/// Segundos que tarda en asentarse el cambio de pestaña.
+const DURACION: f32 = 0.14;
+
+pub struct Transicion {
+    inicio: Option<Instant>,
+    /// De dónde sale el indicador; nada si no estaba a la vista.
+    desde: Option<f32>,
+}
+
+impl Transicion {
+    pub fn desde(desde: Option<f32>) -> Self {
+        Self {
+            inicio: None,
+            desde,
+        }
+    }
+}
+
+/// Arranca rápido y frena al llegar.
+fn suavizar(x: f32) -> f32 {
+    1. - (1. - x.clamp(0., 1.)).powi(3)
+}
+
 impl Deck {
-    /// Título deducido del primer mensaje, mientras el usuario no ponga otro.
+    /// Anota de qué va la conversación, por su primer mensaje.
     pub fn titular(&mut self, id: &str) {
         let Some(p) = self.pestanas.iter_mut().find(|p| p.id == id) else {
             return;
         };
-        if p.titulo_manual {
+        if p.tema.is_some() {
             return;
         }
-        let titulo = p
+        let tema = p
             .sesion
             .as_ref()
             .and_then(|s| pr::titulo_sesion(&s.actividad()));
-        let Some(t) = titulo.map(|t| pr::acortar(&t, TITULO_MAX)) else {
-            return;
-        };
-        if p.titulo != t {
-            p.titulo = t.clone();
-            if let Err(e) = self.gestor.titulo_automatico(id, &t) {
-                self.aviso = Some(e.to_string());
+        if let Some(t) = tema {
+            self.fijar_tema(id, pr::acortar(&t, TITULO_MAX));
+        }
+    }
+
+    pub fn fijar_tema(&mut self, id: &str, tema: String) {
+        // No hace nada en el estado guardado si el título es del usuario.
+        if let Err(e) = self.gestor.titulo_automatico(id, &tema) {
+            self.aviso = Some(e.to_string());
+        }
+        if let Some(p) = self.pestana_de(id) {
+            p.tema = Some(tema);
+        }
+    }
+
+    /// Pone a cada pestaña su nombre en la barra; depende de las demás.
+    pub fn nombrar(&mut self) {
+        let carpetas: Vec<Option<String>> = self
+            .pestanas
+            .iter()
+            .map(|p| (!p.titulo_manual).then(|| carpeta(p)))
+            .collect();
+        for (p, n) in self.pestanas.iter_mut().zip(numerar(&carpetas)) {
+            if let Some(n) = n {
+                p.titulo = n;
             }
         }
     }
@@ -43,7 +181,6 @@ impl Deck {
         };
         let (id, titulo) = (p.id.clone(), p.titulo.clone());
         self.menu = None;
-        self.barra.scroll_to_item(i);
         let campo = cx.new(|cx| Campo::de_una_linea("Nombre de la sesión", cx));
         campo.update(cx, |c, cx| {
             c.poner(&titulo, cx);
@@ -71,6 +208,13 @@ impl Deck {
             return;
         };
         let titulo = r.campo.read(cx).texto().trim().to_owned();
+        // Confirmar sin cambiar nada no convierte en propio el automático.
+        if self
+            .pestana_de(&r.id)
+            .is_some_and(|p| !p.titulo_manual && p.titulo == titulo)
+        {
+            return cx.notify();
+        }
         if let Err(e) = self.gestor.renombrar(&r.id, &titulo) {
             self.aviso = Some(e.to_string());
         }
@@ -80,8 +224,7 @@ impl Deck {
                 p.titulo = titulo;
             }
         }
-        // Un nombre vacío devuelve el automático.
-        self.titular(&r.id);
+        // Un nombre vacío devuelve el automático, que pone `nombrar`.
         cx.notify();
     }
 
@@ -94,127 +237,225 @@ impl Deck {
         self.abrir_o_preguntar(g, None, window, cx);
     }
 
-    fn por_uso(&self) -> Vec<usize> {
-        let pos = |id: &String| self.pestanas.iter().position(|p| p.id == *id);
-        let mut r: Vec<usize> = self.recientes.iter().filter_map(pos).collect();
-        r.extend(
-            (0..self.pestanas.len()).filter(|i| !self.recientes.contains(&self.pestanas[*i].id)),
-        );
-        r
-    }
-
-    /// Ctrl Tab: avanza por orden de uso y espera a que se suelte Ctrl.
-    pub fn cambiar_por_uso(&mut self, n: i32, _: &mut Window, cx: &mut Context<Self>) {
-        let total = self.pestanas.len() as i32;
-        if total < 2 {
+    /// Ctrl Tab: la siguiente en el orden de la barra, dando la vuelta.
+    pub fn avanzar_pestana(&mut self, n: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let total = self.pestanas.len();
+        if total == 0 || self.capa_con_foco_propio() {
             return;
         }
-        let desde = self.cambiador.unwrap_or(0) as i32;
-        self.cambiador = Some((desde + n).rem_euclid(total) as usize);
+        let i = (self.activa as i32 + n).rem_euclid(total as i32) as usize;
+        self.mostrar_pestana(i);
+        let id = self.pestanas[i].id.clone();
+        self.al_mostrar(&id, false, cx);
+        self.enfocar(window, cx);
         cx.notify();
+        // Las que solo se cruzan de camino no se guardan ni se lanzan.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+            this.update(cx, |d, cx| {
+                if !d.centro && d.actual().is_some_and(|p| p.id == id) {
+                    d.asentar_pestana(cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
-    pub fn soltar_ctrl(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(k) = self.cambiador.take()
-            && let Some(i) = self.por_uso().get(k)
-        {
-            self.elegir_pestana(*i, window, cx);
+    pub fn ultima_pestana(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let actual = self.actual().map(|p| p.id.clone());
+        let otra = self
+            .recientes
+            .iter()
+            .filter(|id| Some(*id) != actual.as_ref())
+            .find_map(|id| self.pestanas.iter().position(|p| p.id == *id));
+        if let Some(i) = otra {
+            self.elegir_pestana(i, window, cx);
         }
     }
 
-    pub fn vista_cambiador(&self, t: &Tema, cx: &mut Context<Self>) -> Option<Div> {
-        let k = self.cambiador?;
-        let orden = self.por_uso();
-        // Que la elegida se vea aunque haya muchas.
-        let desde = k.saturating_sub(7).min(orden.len().saturating_sub(10));
-        Some(
-            velo(t).child(
-                div()
-                    .mt(px(120.))
-                    .w(px(460.))
-                    .p(px(6.))
-                    .flex()
-                    .flex_col()
-                    .rounded(radio::BLOQUE)
-                    .border_1()
-                    .border_color(t.borde_fuerte)
-                    .bg(t.superficie)
-                    .shadow_lg()
-                    .children(orden.iter().enumerate().skip(desde).take(10).map(|(j, i)| {
-                        let i = *i;
-                        let p = &self.pestanas[i];
-                        let (e, nombre) = p.estado();
-                        div()
-                            .id(("cambia", j))
-                            .h(px(44.))
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .px(px(10.))
-                            .rounded(radio::BOTON)
-                            .when(j == k, |d| d.bg(t.acento_suave))
-                            .child(simbolo(e, 15., t, cx))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(p.titulo.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(px(texto::META.0))
-                                            .text_color(t.texto_2)
-                                            .child(carpeta(p)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_size(px(texto::META.0))
-                                    .text_color(t.estado(e))
-                                    .child(nombre),
-                            )
-                            .on_click(cx.listener(move |d, _, w, cx| d.elegir_pestana(i, w, cx)))
-                    })),
-            ),
-        )
+    /// Avance de la transición, de 0 a 1; pide otro cuadro mientras dure.
+    pub fn avance_transicion(&mut self, window: &Window, cx: &App) -> f32 {
+        let Some(tr) = &mut self.transicion else {
+            return 1.;
+        };
+        // Cuenta desde el primer cuadro: lo que tarde en pintarse no la acorta.
+        let inicio = *tr.inicio.get_or_insert_with(Instant::now);
+        let x = suavizar(inicio.elapsed().as_secs_f32() / DURACION);
+        if x >= 1. || cx.reduce_motion() {
+            self.transicion = None;
+            return 1.;
+        }
+        window.request_animation_frame();
+        x
     }
 
-    pub fn barra_pestanas(&self, t: &Tema, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn reparto(&self, ancho: f32) -> Reparto {
+        // La que se está renombrando se ensancha a costa de las demás.
+        let ancho = match self.renombrando {
+            Some(_) => ancho - (ANCHO_MAX - ANCHO_MIN),
+            None => ancho,
+        };
+        repartir(ancho, self.pestanas.len(), self.activa)
+    }
+
+    fn ancho_de(&self, p: &Pestana, r: &Reparto) -> f32 {
+        match &self.renombrando {
+            Some(n) if n.id == p.id => ANCHO_MAX,
+            _ => r.ancho,
+        }
+    }
+
+    pub fn barra_pestanas(&self, ancho: f32, avance: f32, t: &Tema, cx: &mut Context<Self>) -> Div {
+        let r = self.reparto(ancho);
+        let ocultas = self.pestanas.len() - r.cuantas;
+        let hover = t.hover;
+        let destino: f32 = self.pestanas[r.desde..self.activa.max(r.desde)]
+            .iter()
+            .map(|p| self.ancho_de(p, &r) + HUECO)
+            .sum();
+        let desde = self.transicion.as_ref().and_then(|x| x.desde);
+        let x = desde.map_or(destino, |d| d + (destino - d) * avance);
+        let indicador = self.actual().filter(|_| !self.centro);
+        self.indicador.set(indicador.map(|_| x));
         div()
-            .id("pestanas")
-            .track_scroll(&self.barra)
-            .overflow_x_scroll()
+            .relative()
+            .h_full()
             .flex()
+            .flex_none()
             .items_end()
-            .gap(px(2.))
-            .min_w_0()
+            .gap(px(HUECO))
+            // Se funde con el lienzo tapando la línea de la barra.
+            .children(indicador.map(|p| {
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .bottom_0()
+                    .w(px(self.ancho_de(p, &r)))
+                    .h(px(34.))
+                    .rounded_t(px(7.))
+                    .border_1()
+                    .border_b_0()
+                    .border_color(t.borde)
+                    .bg(t.fondo)
+            }))
             .children(
                 self.pestanas
                     .iter()
                     .enumerate()
-                    .map(|(i, p)| self.pestana(i, p, t, cx)),
+                    .skip(r.desde)
+                    .take(r.cuantas)
+                    .map(|(i, p)| self.pestana(i, p, self.ancho_de(p, &r), t, cx)),
             )
+            .when(ocultas > 0, |d| {
+                // Si una oculta te necesita, el botón lo dice.
+                let urgente = self
+                    .pestanas
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !r.se_ve(*i))
+                    .map(|(_, p)| p.estado().0)
+                    .find(|e| matches!(e, Estado::EsperaPermiso | Estado::Error));
+                d.child(
+                    div()
+                        .id("mas-pestanas")
+                        .h(px(26.))
+                        .w(px(ANCHO_MAS - HUECO))
+                        .mb(px(4.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(4.))
+                        .rounded(radio::BOTON)
+                        .border_1()
+                        .border_color(t.borde)
+                        .bg(t.fondo)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .children(urgente.map(|e| punto(e, t, cx)))
+                        .child(format!("+{ocultas}"))
+                        .tooltip(pista_de("Las pestañas que no caben"))
+                        .on_click(cx.listener(|d, e: &ClickEvent, _, cx| {
+                            d.menu = Some(Menu::MasPestanas(e.position()));
+                            cx.notify();
+                        })),
+                )
+            })
     }
 
-    fn pestana(&self, i: usize, p: &Pestana, t: &Tema, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub fn menu_mas_pestanas(
+        &self,
+        ancho: f32,
+        t: &Tema,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let Some(Menu::MasPestanas(en)) = self.menu else {
+            return None;
+        };
+        let r = self.reparto(ancho);
+        let hover = t.hover;
+        let menu = div()
+            .id("menu-mas-pestanas")
+            .occlude()
+            .w(px(260.))
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .p(px(4.))
+            .rounded(radio::BLOQUE)
+            .border_1()
+            .border_color(t.borde_fuerte)
+            .bg(t.superficie)
+            .shadow_lg()
+            .children(
+                self.pestanas
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !r.se_ve(*i))
+                    .map(|(i, p)| {
+                        let (e, nombre) = p.estado();
+                        div()
+                            .id(("oculta", i))
+                            .h(px(30.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(10.))
+                            .rounded(radio::CONTROL)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .child(punto(e, t, cx))
+                            .child(div().flex_1().min_w_0().truncate().child(p.titulo.clone()))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(texto::META.0))
+                                    .text_color(t.texto_2)
+                                    .child(nombre),
+                            )
+                            .on_click(cx.listener(move |d, _, w, cx| d.elegir_pestana(i, w, cx)))
+                    }),
+            );
+        Some(
+            deferred(anchored().position(en).snap_to_window().child(menu))
+                .with_priority(2)
+                .into_any_element(),
+        )
+    }
+
+    fn pestana(
+        &self,
+        i: usize,
+        p: &Pestana,
+        ancho: f32,
+        t: &Tema,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let activa = i == self.activa && !self.centro;
         let (estado, nombre) = p.estado();
-        let permisos = p
-            .sesion
-            .as_ref()
-            .map_or(0, |s| s.actividad().permisos.len());
-        // El texto solo aparece cuando la pestaña te necesita.
-        let nota = match estado {
-            Estado::EsperaPermiso => Some((plural(permisos, "permiso", "permisos"), t.espera)),
-            Estado::Error => Some(("Error".to_owned(), t.error)),
-            _ => None,
-        };
         let grupo = SharedString::from(format!("pestana-{i}"));
         let campo = self
             .renombrando
@@ -222,42 +463,35 @@ impl Deck {
             .filter(|r| r.id == p.id)
             .map(|r| r.campo.clone());
         let editando = campo.is_some();
+        let fija = activa && ancho >= CON_CERRAR;
+        let mut pista = p.titulo.clone();
+        if let Some(tema) = p.tema.as_ref().filter(|x| **x != p.titulo) {
+            pista += &format!("\n{tema}");
+        }
+        pista += &format!("\n{nombre} · {}", p.cwd.display());
         div()
             .id(("pestana", i))
             .group(grupo.clone())
+            .relative()
             .h(px(33.))
-            .w(px(ANCHO))
+            .w(px(if editando {
+                ancho.max(ANCHO_MAX)
+            } else {
+                ancho
+            }))
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(8.))
-            .pl(px(12.))
-            .pr(px(6.))
+            .gap(px(6.))
+            .pl(px(9.))
+            .pr(px(if fija { 4. } else { 8. }))
             .cursor_pointer()
             .rounded_t(px(7.))
-            .border_1()
-            .border_b_0()
-            .border_color(transparent_black())
+            .mb(px(1.))
             .text_color(if activa { t.texto } else { t.texto_2 })
-            // La activa se funde con el lienzo tapando el borde de la barra.
-            .when(activa, |d| {
-                d.border_color(t.borde)
-                    .bg(t.fondo)
-                    .mb(px(-1.))
-                    .font_weight(FontWeight::SEMIBOLD)
-            })
+            .when(activa, |d| d.font_weight(FontWeight::SEMIBOLD))
             .when(!activa, |d| d.hover(|s| s.bg(t.hover)))
-            .child(if p.dormida && p.con_historia && p.error.is_none() {
-                div()
-                    .w(px(14.))
-                    .flex_none()
-                    .flex()
-                    .justify_center()
-                    .child(icono("ui/pausa.svg", 10., t.texto_2))
-                    .into_any_element()
-            } else {
-                simbolo(estado, 14., t, cx).into_any_element()
-            })
+            .child(punto(estado, t, cx))
             .map(|d| match campo {
                 Some(c) => d.child(
                     div()
@@ -270,39 +504,48 @@ impl Deck {
                         .bg(t.superficie)
                         .child(c),
                 ),
-                None => d.child(div().flex_1().min_w_0().truncate().child(p.titulo.clone())),
-            })
-            .children(nota.filter(|_| !editando).map(|(x, c)| {
-                div()
-                    .flex_none()
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c)
-                    .child(x)
-            }))
-            .when(!editando, |d| {
-                d.child(
-                    boton_icono(
-                        ("cerrar-pestana", i),
-                        "ui/cerrar.svg",
-                        8.,
-                        "Cerrar (Ctrl W)",
-                        t,
+                None => {
+                    // El número no se recorta: es lo que las distingue.
+                    let (nombre, numero) = match p.titulo.rfind(" · ") {
+                        Some(n) if !p.titulo_manual => p.titulo.split_at(n),
+                        _ => (p.titulo.as_str(), ""),
+                    };
+                    d.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .child(div().min_w_0().truncate().child(nombre.to_owned()))
+                            .child(div().flex_none().child(numero.to_owned())),
                     )
-                    .size(px(18.))
-                    .when(!activa, |d| {
-                        d.invisible().group_hover(grupo, |s| s.visible())
-                    })
-                    .on_click(cx.listener(move |d, _, w, cx| {
-                        cx.stop_propagation();
-                        d.cerrar_pestana(i, w, cx)
-                    })),
+                }
+            })
+            .when(!editando, |d| {
+                let cerrar = boton_icono(
+                    ("cerrar-pestana", i),
+                    "ui/cerrar.svg",
+                    8.,
+                    "Cerrar (Ctrl W)",
+                    t,
                 )
-                .tooltip(pista_de(format!(
-                    "{}\n{nombre} · {}",
-                    p.titulo,
-                    p.cwd.display()
-                )))
+                .size(px(18.))
+                .on_click(cx.listener(move |d, _, w, cx| {
+                    cx.stop_propagation();
+                    d.cerrar_pestana(i, w, cx)
+                }));
+                // Si no sobra ancho va encima del texto, para no quitarle sitio.
+                d.child(if fija {
+                    cerrar
+                } else {
+                    cerrar
+                        .absolute()
+                        .right(px(4.))
+                        .top(px(7.))
+                        .bg(if activa { t.fondo } else { t.hover })
+                        .invisible()
+                        .group_hover(grupo, |s| s.visible())
+                })
+                .tooltip(pista_de(pista))
                 .on_click(cx.listener(move |d, e: &ClickEvent, w, cx| {
                     if e.click_count() == 2 {
                         d.empezar_a_renombrar(i, w, cx)
@@ -490,8 +733,85 @@ impl Deck {
 }
 
 pub fn carpeta(p: &Pestana) -> String {
-    p.cwd
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| p.cwd.display().to_string())
+    nombre_carpeta(&p.cwd)
+}
+
+/// Lo que acompaña al nombre de la pestaña donde hay sitio para más.
+pub fn detalle(p: &Pestana) -> String {
+    p.tema.clone().unwrap_or_else(|| carpeta(p))
+}
+
+pub fn nombre_carpeta(cwd: &Path) -> String {
+    cwd.file_name().map_or_else(
+        || cwd.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn caben_todas_mientras_se_pueda() {
+        // Nueve en una ventana de 1600.
+        let r = repartir(1030., 9, 0);
+        assert_eq!((r.desde, r.cuantas), (0, 9));
+        assert!(r.ancho >= 110. && 9. * (r.ancho + HUECO) <= 1030.);
+        assert_eq!(repartir(1030., 2, 1).ancho, ANCHO_MAX);
+        assert_eq!(repartir(1030., 0, 0).cuantas, 0);
+    }
+
+    #[test]
+    fn si_no_caben_la_activa_siempre_se_ve() {
+        for activa in 0..9 {
+            let r = repartir(420., 9, activa);
+            assert!(r.cuantas < 9 && r.ancho >= ANCHO_MIN);
+            assert!(r.se_ve(activa), "{activa}: {r:?}");
+            assert!(r.cuantas as f32 * (r.ancho + HUECO) + ANCHO_MAS <= 420.);
+            assert!(r.desde + r.cuantas <= 9);
+        }
+        // Ni una sola cabe: aun así se enseña la activa.
+        assert_eq!(repartir(50., 4, 2).cuantas, 1);
+        assert!(repartir(50., 4, 2).se_ve(2));
+    }
+
+    #[test]
+    fn la_transicion_empieza_deprisa_y_termina_exacta() {
+        assert_eq!((suavizar(0.), suavizar(1.), suavizar(3.)), (0., 1., 1.));
+        assert!(suavizar(0.3) > 0.6);
+    }
+
+    #[test]
+    fn las_repetidas_se_numeran() {
+        let c = |s: &str| Some(s.to_owned());
+        let r = numerar(&[c("factura"), c("general"), None, c("Factura"), c("factura")]);
+        assert_eq!(
+            r,
+            [
+                c("factura"),
+                c("general"),
+                None,
+                c("Factura · 2"),
+                c("factura · 3")
+            ]
+        );
+    }
+
+    #[test]
+    fn el_tema_guardado_no_es_la_carpeta() {
+        let g = |titulo: &str, titulo_manual| PestanaGuardada {
+            titulo: titulo.into(),
+            titulo_manual,
+            cwd: r"C:\P\factura".into(),
+            ..Default::default()
+        };
+        for t in ["", "factura", "factura 3"] {
+            assert_eq!(tema_guardado(&g(t, false)), None, "{t}");
+        }
+        let t = Some("revisa el envío".to_owned());
+        assert_eq!(tema_guardado(&g("revisa el envío", false)), t);
+        assert_eq!(tema_guardado(&g("Mi nombre", true)), None);
+    }
 }

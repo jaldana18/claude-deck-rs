@@ -16,6 +16,7 @@ pub enum Orden {
     RenombrarPestana,
     PestanaSiguiente,
     PestanaAnterior,
+    UltimaPestana,
     /// Posición en la barra, desde 0; la 8 es siempre la última.
     Pestana(usize),
     SoloChat,
@@ -171,14 +172,20 @@ pub const TABLA: &[Entrada] = &[
     e(
         Orden::PestanaSiguiente,
         PESTANAS,
-        "Pestaña usada antes (mantén Ctrl para elegir)",
+        "Pestaña siguiente",
         &["ctrl-tab"],
     ),
     e(
         Orden::PestanaAnterior,
         PESTANAS,
-        "Lo mismo, hacia atrás",
+        "Pestaña anterior",
         &["ctrl-shift-tab"],
+    ),
+    e(
+        Orden::UltimaPestana,
+        PESTANAS,
+        "Volver a la última pestaña usada",
+        &["ctrl-q"],
     ),
     e(
         Orden::Pestana(0),
@@ -425,8 +432,9 @@ impl Deck {
             Orden::CerrarPestana => self.cerrar_pestana(self.activa, window, cx),
             Orden::ReabrirPestana => self.reabrir_pestana(window, cx),
             Orden::RenombrarPestana => self.empezar_a_renombrar(self.activa, window, cx),
-            Orden::PestanaSiguiente => self.cambiar_por_uso(1, window, cx),
-            Orden::PestanaAnterior => self.cambiar_por_uso(-1, window, cx),
+            Orden::PestanaSiguiente => self.avanzar_pestana(1, window, cx),
+            Orden::PestanaAnterior => self.avanzar_pestana(-1, window, cx),
+            Orden::UltimaPestana => self.ultima_pestana(window, cx),
             Orden::Pestana(n) => {
                 let ultima = self.pestanas.len().saturating_sub(1);
                 self.elegir_pestana(if n == 8 { ultima } else { n }, window, cx)
