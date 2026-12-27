@@ -44,6 +44,7 @@ conversación) con su estado. Reglas:
 | Pulido visual (chat con más jerarquía, superficies, selector de llamadas visibles) | En curso | Quién: subagente frontend. Pedido del usuario tras revisar la fase 1. |
 | Renombrar sesiones, ancho fijo de pestañas, panel global de sesiones | En curso | Quién: backend (`listar_sesiones`, `titulo_manual`) y frontend (UI), con prioridad tras el pulido. |
 | Pantalla de autocompactado, copiar código y comandos, markdown completo, paridad de UI con la app Electron | En curso | Quién: subagente frontend, con prioridad tras el pulido. |
+| Atajos de la app Electron mejorados (Ctrl+Tab, Ctrl+1..9, hoja de atajos) y modo «Solo chat» | En curso | Quién: subagente frontend, misma prioridad que la paridad de UI. |
 | Centro de mando y chat amplio | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
 | Paleta de comandos, notificaciones de estado, modo bandeja | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
 | Ajustes de backend pedidos por el frontend (modo de permisos real, detener subagente, respuesta a AskUserQuestion, datos al retomar, costo por agente) | En curso | Quién: subagente backend (pedido del usuario: terminar lo faltante). |
