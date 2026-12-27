@@ -709,6 +709,11 @@ impl Deck {
                     .ml(px(-3.))
                     .child(
                         div()
+                            .id("destinatario")
+                            .tooltip(pista_de(
+                                "Los mensajes van siempre al agente principal: Claude Code no \
+                                 permite escribir a un subagente. Pídele a él que le traslade algo.",
+                            ))
                             .h(px(24.))
                             .flex_none()
                             .flex()
@@ -752,7 +757,7 @@ impl Deck {
                                 )),
                             )
                             .when(self.menu == Some(Menu::Modelo), |d| {
-                                d.child(self.menu_modelos(p, t, cx))
+                                d.child(self.menu_modelos(self.valor_vigente(p, a), p, t, cx))
                             }),
                     )
                     .child(
@@ -861,8 +866,24 @@ impl Deck {
             .or_else(|| Some(p.nombre_de_modelo(&del_proyecto()?)))
     }
 
-    fn menu_modelos(&self, p: &Pestana, t: &Tema, cx: &mut Context<Self>) -> impl IntoElement {
-        let actual = p.modelo.clone().unwrap_or_else(|| "default".into());
+    /// El modelo a marcar en las listas. Al retomar, la pestaña no eligió
+    /// ninguno y el vigente es el de la sesión.
+    pub fn valor_vigente(&self, p: &Pestana, a: Option<&Actividad>) -> String {
+        if let Some(m) = &p.modelo {
+            return m.clone();
+        }
+        self.modelo_vigente(p, a)
+            .and_then(|v| p.modelos.iter().find(|m| m.nombre == v))
+            .map_or_else(|| "default".into(), |m| m.valor.clone())
+    }
+
+    fn menu_modelos(
+        &self,
+        actual: String,
+        p: &Pestana,
+        t: &Tema,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let vacio = p.modelos.is_empty();
         marco_menu("menu-modelos", t)
             .children(p.modelos.iter().enumerate().map(|(i, m)| {
@@ -884,6 +905,30 @@ impl Deck {
                         .child("La lista llega cuando la sesión termina de arrancar."),
                 )
             })
+            .flotar()
+    }
+
+    /// Los modelos con los que repetir un turno; el actual también vale.
+    pub fn menu_reintentar(
+        &self,
+        n: usize,
+        actual: String,
+        p: &Pestana,
+        t: &Tema,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        marco_menu("menu-reintentar", t)
+            .children(p.modelos.iter().enumerate().map(|(i, m)| {
+                let valor = m.valor.clone();
+                opcion(
+                    ("op-reintentar", i),
+                    &m.nombre,
+                    &m.descripcion,
+                    m.valor == actual,
+                    t,
+                )
+                .on_click(cx.listener(move |d, _, _, cx| d.reintentar_con(n, valor.clone(), cx)))
+            }))
             .flotar()
     }
 

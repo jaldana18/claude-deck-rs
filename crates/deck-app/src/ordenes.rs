@@ -40,6 +40,7 @@ pub enum Orden {
     Ramas,
     Sprint,
     Config,
+    Snippets,
     CambiarModo,
     Salud,
     Tema,
@@ -103,6 +104,12 @@ pub const TABLA: &[Entrada] = &[
         GENERAL,
         "Configuración del proyecto",
         &["ctrl-shift-g"],
+    ),
+    e(
+        Orden::Snippets,
+        GENERAL,
+        "Editar los snippets",
+        &["ctrl-shift-i"],
     ),
     e(
         Orden::ModoBandeja,
@@ -397,6 +404,7 @@ impl Deck {
             Orden::Terminal => self.alternar_panel(Panel::Terminal, window, cx),
             Orden::Ramas => self.alternar_panel(Panel::Ramas, window, cx),
             Orden::Sprint => self.alternar_panel(Panel::Sprint, window, cx),
+            Orden::Snippets => self.abrir_snippets(window, cx),
             Orden::Config => self.abrir_config(window, cx),
             Orden::NuevaTerminal => self.nueva_terminal(window, cx),
             Orden::CambiarModo => self.cambiar_de_modo(window, cx),

@@ -670,7 +670,7 @@ impl Render for Campo {
                 if !s.una_linea { let r = s.seleccion.clone(); s.reemplazar(r, "\n", cx) }
             },
             Aceptar => |s, cx| cx.emit(if s.con_lista { EventoCampo::Elegir } else { EventoCampo::Enviar }),
-            Completar => |s, cx| if s.con_lista { cx.emit(EventoCampo::Elegir) },
+            Completar => |s, cx| if s.con_lista { cx.emit(EventoCampo::Elegir) } else { cx.propagate() },
         };
 
         let base = div()

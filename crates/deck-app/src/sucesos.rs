@@ -123,10 +123,18 @@ impl Vistos {
                     Desenlace::Completado => {
                         let respuesta = pr::respuesta_desde(a, *i);
                         let ultima = respuesta.lines().rfind(|l| !l.trim().is_empty());
+                        let dicho = pr::acortar(ultima.unwrap_or("Sin respuesta de texto"), 90);
+                        let texto = match pr::cambios_de_turno(a, *i).len() {
+                            0 => dicho,
+                            n => format!(
+                                "{}. {dicho}",
+                                plural(n, "archivo cambiado", "archivos cambiados")
+                            ),
+                        };
                         nuevo(
                             Clase::TurnoTerminado,
                             format!("{nombre} terminó"),
-                            pr::acortar(ultima.unwrap_or("Sin respuesta de texto"), 90),
+                            texto,
                             None,
                         )
                     }

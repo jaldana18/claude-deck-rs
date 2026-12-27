@@ -81,6 +81,16 @@ impl Deck {
                 .child(cabecera_panel("Ramas", "", t))
                 .child(vacio("Esta carpeta no es un repositorio de git.".into()));
         }
+        // Sin ningún commit, git no resuelve HEAD y contesta con un error.
+        if info
+            .error
+            .as_ref()
+            .is_some_and(|e| e.contains("ambiguous argument 'HEAD'"))
+        {
+            return panel
+                .child(cabecera_panel("Ramas", "", t))
+                .child(vacio("Este repositorio aún no tiene commits.".into()));
+        }
         let nota = match info.cambios {
             0 => "Todo confirmado".to_owned(),
             n => plural(n, "archivo sin confirmar", "archivos sin confirmar"),

@@ -878,6 +878,72 @@ pub fn contexto_agente(g: &Agente) -> Option<f64> {
     (g.contexto_usado > 0).then_some(g.contexto_usado as f64 / v as f64)
 }
 
+#[derive(Clone, Debug)]
+pub struct CambioArchivo {
+    pub ruta: String,
+    pub mas: usize,
+    pub menos: usize,
+    /// La última llamada que lo tocó.
+    pub tarjeta: Tarjeta,
+}
+
+/// Archivos que cambió el turno que termina en la entrada `n`, subagentes
+/// incluidos, en el orden en que se tocaron.
+pub fn cambios_de_turno(a: &Actividad, n: usize) -> Vec<CambioArchivo> {
+    let mut r: Vec<CambioArchivo> = Vec::new();
+    let inicio = a.linea[..n.min(a.linea.len())]
+        .iter()
+        .rposition(|e| match e {
+            Entrada::Usuario { texto, .. } => !es_inyectado(texto),
+            Entrada::FinTurno { .. } => true,
+            _ => false,
+        })
+        .map_or(0, |i| i + 1);
+    for e in &a.linea[inicio..n.min(a.linea.len())] {
+        let Entrada::Tarjeta { id } = e else { continue };
+        let Some(t) = a
+            .tarjeta(id)
+            .filter(|t| t.estado == EstadoTarjeta::Completada)
+        else {
+            continue;
+        };
+        let edita = matches!(
+            t.herramienta.as_str(),
+            "Edit" | "MultiEdit" | "Write" | "NotebookEdit"
+        );
+        let (true, Some(ruta)) = (edita, ruta_de(&t.entrada)) else {
+            continue;
+        };
+        let (mas, menos) = conteo(&lineas_diff(t).unwrap_or_default());
+        match r.iter_mut().find(|c| c.ruta == ruta) {
+            Some(c) => {
+                c.mas += mas;
+                c.menos += menos;
+                c.tarjeta = t.clone();
+            }
+            None => r.push(CambioArchivo {
+                ruta: ruta.to_owned(),
+                mas,
+                menos,
+                tarjeta: t.clone(),
+            }),
+        }
+    }
+    r
+}
+
+/// Texto del mensaje al que responde el turno que termina en `n`.
+pub fn mensaje_de_turno(a: &Actividad, n: usize) -> Option<String> {
+    a.linea[..n.min(a.linea.len())]
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            Entrada::Usuario { texto, .. } if es_mensaje(texto) => Some(texto.clone()),
+            _ => None,
+        })
+        .filter(|t| !t.trim().is_empty())
+}
+
 /// Cuándo se envió el último mensaje.
 pub fn inicio_turno(a: &Actividad) -> Option<u64> {
     a.linea.iter().rev().find_map(|e| match e {

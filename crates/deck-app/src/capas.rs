@@ -36,6 +36,8 @@ pub enum FilaCapa {
     Sesion(usize),
     /// Índice en `Rastreo::hallazgos`.
     Hallazgo(usize),
+    /// Id del snippet.
+    Snippet(String),
 }
 
 impl FilaCapa {
@@ -148,6 +150,18 @@ impl Deck {
             r.push(grupo("Pestañas abiertas"));
             r.extend(pestanas);
         }
+        if self.actual().is_some() {
+            let s: Vec<_> = self
+                .snippets_de_aqui()
+                .into_iter()
+                .filter(|s| pr::coincide(&format!("snippet {} {}", s.nombre, s.texto), q))
+                .map(|s| FilaCapa::Snippet(s.id))
+                .collect();
+            if !s.is_empty() {
+                r.push(grupo("Snippets"));
+                r.extend(s);
+            }
+        }
         let mut anterior = "";
         for x in ordenes::TABLA.iter().filter(|x| {
             let sobra = match x.orden {
@@ -220,6 +234,7 @@ impl Deck {
                 self.elegir_pestana(i, window, cx)
             }
             FilaCapa::Sesion(k) => self.abrir_sesion(k, None, window, cx),
+            FilaCapa::Snippet(id) => self.usar_snippet(&id, window, cx),
             FilaCapa::Hallazgo(n) => {
                 if let Some(k) = self.sesion_hallada(n) {
                     let q = self.buscador.read(cx).texto().trim().to_owned();
@@ -244,6 +259,7 @@ impl Deck {
             Capa::Atajos => self.panel_atajos(t, cx),
             Capa::Autocompactado => self.panel_autocompactado(t, cx)?,
             Capa::Config => self.panel_config(t, cx)?,
+            Capa::Snippets => self.panel_snippets(t, cx)?,
         };
         Some(
             velo(t)
@@ -433,6 +449,22 @@ impl Deck {
                     .child(principal(p.titulo.clone()))
                     .child(nota(carpeta(p)))
                     .child(nota(nombre.into()).text_color(t.estado(e)))
+            }
+            FilaCapa::Snippet(id) => {
+                let Some(s) = self.snippets.iter().find(|s| s.id == *id) else {
+                    return div().into_any_element();
+                };
+                fila.child(principal(s.nombre.clone()).flex_none())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(texto::META.0))
+                            .text_color(t.texto_2)
+                            .child(s.texto.split_whitespace().collect::<Vec<_>>().join(" ")),
+                    )
+                    .child(nota(if s.enviar { "Enviar" } else { "Insertar" }.into()))
             }
             FilaCapa::Hallazgo(n) => {
                 let (Some(h), Some(s)) = (

@@ -5,13 +5,13 @@ use std::rc::Rc;
 use deck_core::{Actividad, Agente, Entrada, EstadoAgente, PRINCIPAL, Tarjeta};
 use gpui::{prelude::*, *};
 
-use crate::app::{Deck, Pestana, ahora_ms};
+use crate::app::{Deck, Menu, Pestana, ahora_ms};
 use crate::chat::ficha_adjunto;
 use crate::componentes::*;
 use crate::markdown;
 use crate::pestanas::carpeta;
 use crate::presentacion::{self as pr, Fila, Tipo};
-use crate::tema::{Estado, Tema, espacio, radio, texto};
+use crate::tema::{Estado, Tema, espacio, fuente, radio, texto};
 
 const SANGRIA: f32 = 32.;
 const LLAMADAS_VISIBLES: usize = 3;
@@ -144,7 +144,16 @@ impl Deck {
                     );
                 respuesta(abre, hora, contenido, &t).into_any_element()
             }
-            Fila::Fin(n) => fin_de_turno(n, &a, abre, &t, cx),
+            Fila::Fin(n) => {
+                let cambios = p
+                    .cambios
+                    .entry(n)
+                    .or_insert_with(|| Rc::new(pr::cambios_de_turno(&a, n)))
+                    .clone();
+                let abierto = p.cambios_abiertos.contains(&n);
+                let d: &Deck = self;
+                d.fin_de_turno(i, n, &cambios, abierto, &a, abre, &t, cx)
+            }
             Fila::Pensamiento(n) => {
                 let abierto = p.razonamientos.contains(&n);
                 let contenido = div()
@@ -838,35 +847,163 @@ fn olvidadas(tipos: &[(Tipo, usize)], n: usize, t: &Tema) -> Div {
     )
 }
 
-/// Cierre discreto del turno: cuánto tardó y la respuesta entera para copiar.
-fn fin_de_turno(n: usize, a: &Actividad, abre: bool, t: &Tema, cx: &App) -> AnyElement {
-    let Some(Entrada::FinTurno { resumen, .. }) = a.linea.get(n) else {
-        return div().into_any_element();
-    };
-    let mut nota = match resumen.duracion_ms {
-        Some(ms) => format!("Listo en {}", pr::duracion(ms)),
-        None => "Listo".into(),
-    };
-    if let Some(c) = resumen.costo_turno_usd.filter(|c| *c >= 0.005) {
-        nota += &format!(", {}", pr::costo(c));
-    }
-    let completa = pr::respuesta_desde(a, n);
-    let contenido = div()
-        .flex()
-        .items_center()
-        .gap(espacio::E3)
-        .text_size(px(texto::META.0))
-        .text_color(t.texto_2)
-        .child(icono(Estado::Terminado.icono(), 12., t.terminado))
-        .child(nota)
-        .when(!completa.is_empty(), |d| {
-            d.child(boton_copiar(
-                format!("respuesta-{n}"),
-                completa,
-                false,
-                t,
-                cx,
-            ))
+impl Deck {
+    /// Cierre discreto del turno: cuánto tardó, qué archivos cambió y qué se
+    /// puede hacer con la respuesta.
+    #[allow(clippy::too_many_arguments)]
+    fn fin_de_turno(
+        &self,
+        i: usize,
+        n: usize,
+        cambios: &[pr::CambioArchivo],
+        abierto: bool,
+        a: &Actividad,
+        abre: bool,
+        t: &Tema,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (Some(Entrada::FinTurno { resumen, .. }), Some(p)) = (a.linea.get(n), self.actual())
+        else {
+            return div().into_any_element();
+        };
+        let mut nota = match resumen.duracion_ms {
+            Some(ms) => format!("Listo en {}", pr::duracion(ms)),
+            None => "Listo".into(),
+        };
+        if let Some(c) = resumen.costo_turno_usd.filter(|c| *c >= 0.005) {
+            nota += &format!(", {}", pr::costo(c));
+        }
+        let completa = pr::respuesta_desde(a, n);
+        let puede = p.puede_escribir() && !a.ocupado && !p.modelos.is_empty();
+        let suma = |f: fn(&pr::CambioArchivo) -> usize| cambios.iter().map(f).sum::<usize>();
+        let signos = |mas: usize, menos: usize| {
+            div()
+                .flex()
+                .flex_none()
+                .gap(espacio::E1)
+                .font_family(fuente::CODIGO)
+                .text_size(px(11.))
+                .child(div().text_color(t.terminado).child(format!("+{mas}")))
+                .child(div().text_color(t.error).child(format!("−{menos}")))
+        };
+        let hover = t.hover;
+        let linea = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(espacio::E3)
+            .text_size(px(texto::META.0))
+            .text_color(t.texto_2)
+            .child(icono(Estado::Terminado.icono(), 12., t.terminado))
+            .child(nota)
+            .when(!cambios.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id(("cambios", n))
+                        .h(px(22.))
+                        .flex()
+                        .items_center()
+                        .gap(espacio::E2)
+                        .px(px(7.))
+                        .rounded(radio::CONTROL)
+                        .border_1()
+                        .border_color(t.borde)
+                        .bg(t.superficie)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .child(pr::plural(cambios.len(), "archivo", "archivos"))
+                        .child(signos(suma(|c| c.mas), suma(|c| c.menos)))
+                        .child(icono(flecha(abierto), 9., t.texto_2))
+                        .on_click(cx.listener(move |d, _, _, cx| {
+                            if let Some(p) = d.actual_mut() {
+                                if !p.cambios_abiertos.remove(&n) {
+                                    p.cambios_abiertos.insert(n);
+                                }
+                                p.lista.remeasure_items(i..i + 1);
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(!completa.is_empty(), |d| {
+                d.child(boton_copiar(
+                    format!("respuesta-{n}"),
+                    completa,
+                    false,
+                    t,
+                    cx,
+                ))
+            })
+            .when(puede, |d| {
+                d.child(
+                    div()
+                        .relative()
+                        .child(
+                            div()
+                                .id(("reintentar", n))
+                                .h(px(22.))
+                                .flex()
+                                .items_center()
+                                .px(px(7.))
+                                .rounded(radio::CONTROL)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover))
+                                .child("Reintentar con…")
+                                .tooltip(pista_de(
+                                    "Repite tu mensaje con otro modelo, que queda elegido",
+                                ))
+                                .on_click(cx.listener(move |d, _, _, cx| {
+                                    d.menu = Some(Menu::Reintentar(n));
+                                    cx.notify();
+                                })),
+                        )
+                        .when(self.menu == Some(Menu::Reintentar(n)), |d| {
+                            d.child(self.menu_reintentar(
+                                n,
+                                self.valor_vigente(p, Some(a)),
+                                p,
+                                t,
+                                cx,
+                            ))
+                        }),
+                )
+            });
+        let detalle = abierto.then(|| {
+            div()
+                .w_full()
+                .rounded(radio::TARJETA)
+                .border_1()
+                .border_color(t.borde)
+                .bg(t.superficie)
+                .text_size(px(texto::META.0))
+                .children(cambios.iter().enumerate().map(|(k, c)| {
+                    let tarjeta = c.tarjeta.clone();
+                    div()
+                        .id(("cambio", n * 1000 + k))
+                        .min_h(px(28.))
+                        .flex()
+                        .items_center()
+                        .gap(espacio::E3)
+                        .px(espacio::E4)
+                        .when(k > 0, |d| d.border_t_1().border_color(t.borde_suave))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .child(
+                            mono(pr::ruta_corta(&c.ruta, &p.cwd))
+                                .flex_1()
+                                .min_w_0()
+                                .truncate(),
+                        )
+                        .child(signos(c.mas, c.menos))
+                        .on_click(cx.listener(move |d, _, _, cx| d.abrir_visor(&tarjeta, cx)))
+                }))
         });
-    respuesta(abre, None, contenido, t).into_any_element()
+        let contenido = div()
+            .flex()
+            .flex_col()
+            .gap(espacio::E3)
+            .child(linea)
+            .children(detalle);
+        respuesta(abre, None, contenido, t).into_any_element()
+    }
 }

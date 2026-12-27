@@ -28,6 +28,7 @@ use crate::markdown;
 use crate::presentacion::{self as pr, Fila, Linea, Tipo, Vista as Vistazo};
 use crate::ramas::{self, Repositorio};
 use crate::rastreo::Rastreo;
+use crate::snippets::{self, Snippet};
 use crate::sprint::Tablero;
 use crate::sucesos::{Clase, Suceso, Vistos};
 use crate::tema::{Estado, Tema};
@@ -76,6 +77,8 @@ pub enum Menu {
     Respaldo,
     /// Menú contextual de una pestaña, donde se hizo clic.
     Pestana(usize, Point<Pixels>),
+    /// Modelos con los que repetir el turno que acaba en esa entrada.
+    Reintentar(usize),
 }
 
 /// Lo que se abre por encima de toda la ventana.
@@ -86,6 +89,7 @@ pub enum Capa {
     Atajos,
     Autocompactado,
     Config,
+    Snippets,
 }
 
 /// Comando con barra que anuncia el CLI.
@@ -229,6 +233,9 @@ pub struct Pestana {
     pub filas: Vec<Fila>,
     pub lista: ListState,
     pub md: HashMap<usize, Rc<Vec<markdown::Bloque>>>,
+    /// Archivos cambiados por cada turno terminado y cuáles están desplegados.
+    pub cambios: HashMap<usize, Rc<Vec<pr::CambioArchivo>>>,
+    pub cambios_abiertos: HashSet<usize>,
     pub vistazos: HashMap<String, Vistazo>,
     pub razonamientos: HashSet<usize>,
 
@@ -305,6 +312,8 @@ impl Pestana {
             filas: Vec::new(),
             lista,
             md: HashMap::new(),
+            cambios: HashMap::new(),
+            cambios_abiertos: HashSet::new(),
             vistazos: HashMap::new(),
             razonamientos: HashSet::new(),
             vista,
@@ -369,6 +378,8 @@ impl Pestana {
                 self.anotar(t);
             }
             self.md.clear();
+            self.cambios.clear();
+            self.cambios_abiertos.clear();
             self.vistos = Vistos::de(&a);
             self.modo = a.salud.modo_permisos.unwrap_or(self.modo);
             self.rehacer_filas(&a);
@@ -465,6 +476,8 @@ pub struct Deck {
     pub config: Configuracion,
     pub azure: Arc<Azure>,
     pub tablero: Option<Tablero>,
+    pub snippets: Vec<Snippet>,
+    pub editor_snippets: Option<snippets::Editor>,
     pub hooks: Option<ServidorHooks>,
     pub almacen: Arc<Store>,
     pub centro: bool,
@@ -579,6 +592,8 @@ impl Deck {
                 std::env::var_os("USERPROFILE").unwrap_or_default(),
             )),
             tablero: None,
+            snippets: snippets::leer(ajustes),
+            editor_snippets: None,
             hooks: None,
             almacen,
             centro: false,
@@ -1158,6 +1173,23 @@ impl Deck {
         cx.notify();
     }
 
+    /// Repite el mensaje que originó el turno `n` con otro modelo, que queda
+    /// elegido. El CLI atiende las órdenes por orden: el cambio llega antes.
+    pub fn reintentar_con(&mut self, n: usize, modelo: String, cx: &mut Context<Self>) {
+        self.menu = None;
+        let mensaje = self.actual().and_then(|p| {
+            let a = p.sesion.as_ref()?.actividad();
+            pr::mensaje_de_turno(&a, n)
+        });
+        let Some(texto) = mensaje else {
+            self.aviso = Some("No hay un mensaje de texto que repetir".into());
+            return cx.notify();
+        };
+        self.elegir_modelo(modelo, cx);
+        self.comando(Comando::Enviar { texto });
+        self.ir_al_final(cx);
+    }
+
     pub fn detener(&mut self, cx: &mut Context<Self>) {
         self.comando(Comando::Interrumpir);
         if let Some(p) = self.actual_mut() {
@@ -1399,6 +1431,9 @@ impl Deck {
 
     pub fn abrir_visor(&mut self, t: &Tarjeta, cx: &mut Context<Self>) {
         self.salir_de_solo_chat(cx);
+        if self.actual().is_some_and(|p| p.vista == Vista::Amplio) {
+            self.elegir_vista(Vista::Flujo, cx);
+        }
         let Some(p) = self.actual_mut() else { return };
         let Some(ruta) = pr::ruta_de(&t.entrada) else {
             return;

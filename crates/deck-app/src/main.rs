@@ -32,6 +32,7 @@ mod rastreo;
 mod recursos;
 mod resaltado;
 mod salud;
+mod snippets;
 mod sprint;
 mod sucesos;
 mod tema;
