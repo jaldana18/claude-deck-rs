@@ -212,7 +212,7 @@ fn notificar(orden: u32, globo: Option<(&str, &str)>) {
     d.uID = 1;
     d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     d.uCallbackMessage = DE_BANDEJA;
-    d.hIcon = icono(16) as HICON;
+    d.hIcon = icono(lado_de(SM_CXSMICON)) as HICON;
     copiar(
         &mut d.szTip,
         &format!("Claude Deck: {}", TEXTO.lock().unwrap()),
@@ -227,6 +227,12 @@ fn notificar(orden: u32, globo: Option<(&str, &str)>) {
     unsafe { Shell_NotifyIconW(orden, &d) };
 }
 
+/// Los píxeles que pide Windows con la escala de la pantalla.
+fn lado_de(medida: SYSTEM_METRICS_INDEX) -> i32 {
+    // SAFETY: solo consulta un valor del sistema.
+    unsafe { GetSystemMetrics(medida) }.max(16)
+}
+
 fn icono(lado: i32) -> isize {
     static HECHOS: Mutex<Vec<(i32, isize)>> = Mutex::new(Vec::new());
     let mut hechos = HECHOS.lock().unwrap();
@@ -234,8 +240,17 @@ fn icono(lado: i32) -> isize {
         return *h;
     }
     let n = |i: usize| u32::from_le_bytes(ICONO[i..i + 4].try_into().unwrap());
-    // Primera imagen del .ico: tamaño en el byte 14 y posición en el 18.
-    let (largo, desde) = (n(14), n(18) as usize);
+    // Entradas de 16 bytes desde el 6, de menor a mayor: el ancho (0 es 256),
+    // el tamaño y la posición de la imagen.
+    let cuantas = usize::from(u16::from_le_bytes([ICONO[4], ICONO[5]]));
+    let ancho = |i: usize| match ICONO[6 + 16 * i] {
+        0 => 256,
+        a => i32::from(a),
+    };
+    let i = (0..cuantas)
+        .find(|i| ancho(*i) >= lado)
+        .unwrap_or(cuantas - 1);
+    let (largo, desde) = (n(14 + 16 * i), n(18 + 16 * i) as usize);
     // SAFETY: el tramo cae dentro del archivo incluido en el binario.
     let h = unsafe {
         CreateIconFromResourceEx(
@@ -252,9 +267,12 @@ fn icono(lado: i32) -> isize {
     h
 }
 
-/// El binario no lleva recursos: el icono de la ventana se pone al abrirla.
+/// GPUI no usa el icono del ejecutable en la ventana: se pone al abrirla.
 pub fn vestir(principal: isize) {
-    for (cual, lado) in [(ICON_SMALL, 16), (ICON_BIG, 32)] {
+    for (cual, lado) in [
+        (ICON_SMALL, lado_de(SM_CXSMICON)),
+        (ICON_BIG, lado_de(SM_CXICON)),
+    ] {
         // SAFETY: el icono vive lo que dura el proceso.
         unsafe { SendMessageW(principal as HWND, WM_SETICON, cual as usize, icono(lado)) };
     }

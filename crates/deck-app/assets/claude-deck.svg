@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- Un agente principal y sus subagentes. Tokens de tema.rs: acento, acento_suave y sobre_color. -->
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="#9c4212"/>
+  <g fill="none" stroke="#f3e3d4" stroke-width="13" stroke-linecap="round">
+    <path d="M84 128H180"/>
+    <path d="M84 128C136 128 116 66 180 66"/>
+    <path d="M84 128C136 128 116 190 180 190"/>
+  </g>
+  <circle cx="78" cy="128" r="35" fill="#fffefc"/>
+  <g fill="#fffefc">
+    <circle cx="186" cy="66" r="21"/>
+    <circle cx="186" cy="128" r="21"/>
+    <circle cx="186" cy="190" r="21"/>
+  </g>
+</svg>

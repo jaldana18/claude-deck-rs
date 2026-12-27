@@ -21,6 +21,7 @@ use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
 use windows::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO,
     MESSAGEBOX_STYLE, MessageBoxW,
@@ -105,6 +106,10 @@ fn instalar(a: &Argumentos, r: &Rutas) -> io::Result<()> {
         acceso::crear(lnk, &r.destino.join(EXE))?;
     }
     registrar(r)?;
+    // El Explorador recuerda el icono de cada ruta: sin esto, al actualizar
+    // seguiría enseñando el anterior.
+    // SAFETY: con SHCNF_IDLIST y sin elementos no lee ningún puntero.
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
     if a.lanzar {
         std::process::Command::new(r.destino.join(EXE))
             .current_dir(&r.destino)
