@@ -36,7 +36,7 @@ conversación) con su estado. Reglas:
 | Grafo de Git (`deck-git`) | Terminado | Port de `gitPanel.ts` (rama, cambios, log con carriles); 6 tests. |
 | Servidor de hooks para pestañas terminal (`deck-hooks`, puerto 43118) | En curso | Quién: subagente backend (pedido del usuario: terminar lo faltante). |
 | Sprint de Azure DevOps vía MCP `azure-devops` | En curso | Quién: backend (cliente MCP) y luego frontend (panel). |
-| Terminal PowerShell integrada (ConPTY) | En curso | Quién: backend (`deck-pty`) y luego frontend (pestaña). |
+| Terminal PowerShell integrada (ConPTY) | En curso | Backend terminado: `deck-pty` (5 tests con ConPTY real) e historial en `deck-store`. Falta la pestaña. Quién: frontend. |
 | Búsqueda global de chats | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
 | Acceso remoto desde el móvil | Encolado | Motivo: fuera de la primera versión por decisión del usuario. Desbloquea: decisión del usuario. La API Comando/Evento ya es serializable para añadirlo. |
 | Agente ODD para Claude Code | Terminado | Skill `odd` (`.claude/skills/odd/`) + subagente `odd-verificador`; `claude` los reconoce. Instalados a nivel de este proyecto; para usarlos en todos, copiarlos a `~/.claude/`. |

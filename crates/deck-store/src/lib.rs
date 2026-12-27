@@ -230,6 +230,55 @@ pub fn ahora_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Volcados del historial de las pestañas de terminal, un archivo por panel.
+impl Store {
+    fn ruta_historial(&self, panel: &str) -> io::Result<PathBuf> {
+        // El id se usa como nombre de archivo.
+        let valido = !panel.is_empty()
+            && panel
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+        if !valido {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("id de panel no válido: {panel}"),
+            ));
+        }
+        Ok(self.dir.join("historial").join(format!("{panel}.ansi")))
+    }
+
+    pub fn guardar_historial(&self, panel: &str, volcado: &str) -> io::Result<()> {
+        let ruta = self.ruta_historial(panel)?;
+        std::fs::create_dir_all(self.dir.join("historial"))?;
+        let tmp = ruta.with_extension("tmp");
+        std::fs::write(&tmp, volcado)?;
+        std::fs::rename(&tmp, &ruta)
+    }
+
+    /// `None` si no hay volcado o no se puede leer: la terminal arranca vacía.
+    pub fn cargar_historial(&self, panel: &str) -> Option<String> {
+        std::fs::read_to_string(self.ruta_historial(panel).ok()?).ok()
+    }
+
+    /// Borra los volcados de los paneles que ya no existen.
+    pub fn podar_historiales(&self, vigentes: &[&str]) -> io::Result<()> {
+        let Ok(archivos) = std::fs::read_dir(self.dir.join("historial")) else {
+            return Ok(());
+        };
+        for a in archivos.flatten() {
+            let ruta = a.path();
+            let vigente = ruta
+                .file_stem()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| vigentes.contains(&n));
+            if !vigente {
+                std::fs::remove_file(ruta)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,5 +337,17 @@ mod tests {
         assert!(c.apartado.is_none());
         assert_eq!(c.estado.pestanas[0].id, "t1");
         assert_eq!(c.estado.pestanas[0].modo, ModoPestana::Agentes);
+    }
+
+    #[test]
+    fn historiales_de_terminal() {
+        let store = Store::en(temporal("historial")).unwrap();
+        assert_eq!(store.cargar_historial("t1"), None);
+        store.guardar_historial("t1", "\x1b[0;1mñ").unwrap();
+        store.guardar_historial("t2", "b").unwrap();
+        store.podar_historiales(&["t1"]).unwrap();
+        assert_eq!(store.cargar_historial("t1").as_deref(), Some("\x1b[0;1mñ"));
+        assert_eq!(store.cargar_historial("t2"), None);
+        assert!(store.guardar_historial("../fuera", "x").is_err());
     }
 }

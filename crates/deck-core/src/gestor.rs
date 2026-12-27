@@ -21,7 +21,7 @@ pub enum ErrorGestor {
     Claude(#[from] claude_protocol::Error),
     #[error("no se pudo guardar el estado: {0}")]
     Store(#[from] std::io::Error),
-    #[error("las pestañas de terminal aún no están soportadas")]
+    #[error("es una pestaña de terminal: se abre con deck-pty")]
     ModoNoSoportado,
 }
 
