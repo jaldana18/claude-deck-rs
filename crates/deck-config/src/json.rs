@@ -13,7 +13,7 @@ pub(crate) fn leer_o_nada(ruta: &Path) -> Option<Value> {
 
 /// Lectura para modificar: un archivo roto es un error, porque reescribirlo
 /// borraría lo que el usuario tenga en él.
-pub(crate) fn leer_para_editar(ruta: &Path) -> Result<Value, ErrorConfig> {
+pub fn leer_para_editar(ruta: &Path) -> Result<Value, ErrorConfig> {
     match std::fs::read_to_string(ruta) {
         Ok(t) => serde_json::from_str(&t).map_err(|e| {
             ErrorConfig(format!(
@@ -28,7 +28,7 @@ pub(crate) fn leer_para_editar(ruta: &Path) -> Result<Value, ErrorConfig> {
 
 /// Escritura atómica con el mismo formato que la app Electron (2 espacios y
 /// salto de línea final).
-pub(crate) fn escribir(ruta: &Path, valor: &Value) -> Result<(), ErrorConfig> {
+pub fn escribir(ruta: &Path, valor: &Value) -> Result<(), ErrorConfig> {
     if let Some(dir) = ruta.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -44,7 +44,7 @@ const MAX_COPIAS: usize = 20;
 
 /// Copia el archivo a `.deck-backups/` junto a él antes de modificarlo y
 /// conserva las últimas 20 copias.
-pub(crate) fn respaldar(ruta: &Path) -> Result<(), ErrorConfig> {
+pub fn respaldar(ruta: &Path) -> Result<(), ErrorConfig> {
     if !ruta.exists() {
         return Ok(());
     }
