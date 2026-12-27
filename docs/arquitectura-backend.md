@@ -79,6 +79,8 @@ Aislado y sin dependencias de la app; reimplementa lo que el Agent SDK hace en
 | Permiso denegado | Respuesta `deny` → el modelo recibe el rechazo y termina. |
 | `set_permission_mode` | `control_response` con éxito. |
 | `interrupt` en mitad del streaming | El turno termina con `result/error_during_execution`. |
+| `Edit` | `tool_use_result.structuredPatch` trae el diff ya calculado por bloques (` `/`-`/`+`). |
+| MCP | Herramienta normal `mcp__<servidor>__<herramienta>`; el permiso trae `mcp_server` y `display_name`; el error llega como `tool_result` con `is_error`. Antes de usarla, el modelo la carga con `ToolSearch`. |
 | Subagente | `tool_use` `Agent` con id X; los mensajes del subagente traen `parent_tool_use_id = X`; `task_started` / `task_progress` / `task_updated` / `task_notification` aportan tipo, tokens, duración y estado. |
 
 ### `deck-core`
@@ -142,10 +144,13 @@ como cliente MCP mínimo por stdio en un crate propio cuando se aborde el widget
 
 ## Fases del backend
 
-1. **`claude-protocol`** — tipos, proceso, control y tests contra los fixtures, más un
-   ejemplo `sonda` en Rust que reproduce los escenarios contra el CLI real.
-2. **`deck-core`** — reductor de actividad (árbol, tarjetas, permisos, salud) probado
-   con los fixtures; gestor de sesiones y API Comando/Evento.
+1. **`claude-protocol`** ✅ — tipos, proceso, control y tests contra los fixtures, más
+   el ejemplo `sonda` (`cargo run -p claude-protocol --example sonda`), probado contra
+   el CLI real.
+2. **`deck-core`** ✅ (falta el gestor de varias pestañas) — reductor de actividad
+   (árbol, tarjetas, permisos, salud, plan) probado con los cinco fixtures; `Sesion`
+   con la API Comando/Evento y autocompactado. Al cerrar stdin tras un turno
+   interrumpido, el CLI sale con código 1: no es un fallo.
 3. **`deck-store`** — persistencia, resurrección y repintado desde transcript.
 4. **`deck-config`, `deck-git`, `deck-hooks`.**
 5. **PTY, búsqueda global, notificaciones, sprint.**

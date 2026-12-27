@@ -62,7 +62,7 @@ pub struct PeticionEntrante {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PeticionDelCli {
-    UsarHerramienta(PermisoSolicitado),
+    UsarHerramienta(Box<PermisoSolicitado>),
     Otra { subtipo: String, valor: Value },
 }
 
@@ -80,7 +80,7 @@ impl PeticionEntrante {
             .unwrap_or_default();
         let peticion = match subtipo {
             "can_use_tool" => {
-                PeticionDelCli::UsarHerramienta(PermisoSolicitado::deserialize(&request)?)
+                PeticionDelCli::UsarHerramienta(Box::new(PermisoSolicitado::deserialize(&request)?))
             }
             otro => PeticionDelCli::Otra {
                 subtipo: otro.to_owned(),

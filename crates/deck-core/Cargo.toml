@@ -1,0 +1,17 @@
+[package]
+name = "deck-core"
+description = "Sesiones de Claude Code y modelo de actividad de agentes para Claude Deck"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+claude-protocol = { path = "../claude-protocol" }
+serde.workspace = true
+serde_json.workspace = true
+async-channel.workspace = true
+futures-lite.workspace = true
+
+[dev-dependencies]
+smol.workspace = true

@@ -37,7 +37,7 @@ fn permiso(m: &[Mensaje]) -> (String, PermisoSolicitado) {
     m.iter()
         .find_map(|m| match m {
             Mensaje::PeticionControl(p) => match &p.peticion {
-                PeticionDelCli::UsarHerramienta(s) => Some((p.request_id.clone(), s.clone())),
+                PeticionDelCli::UsarHerramienta(s) => Some((p.request_id.clone(), (**s).clone())),
                 _ => None,
             },
             _ => None,

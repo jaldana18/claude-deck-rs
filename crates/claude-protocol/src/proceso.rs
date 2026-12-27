@@ -230,6 +230,11 @@ impl ProcesoClaude {
         Ok(self.hijo.status().await?)
     }
 
+    /// Espera a que el proceso salga por su cuenta.
+    pub async fn esperar(&mut self) -> Result<std::process::ExitStatus, Error> {
+        Ok(self.hijo.status().await?)
+    }
+
     pub fn matar(&mut self) -> Result<(), Error> {
         Ok(self.hijo.kill()?)
     }

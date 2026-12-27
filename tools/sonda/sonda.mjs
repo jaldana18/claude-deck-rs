@@ -3,12 +3,13 @@
 // JSONL. Esas capturas son los fixtures de crates/claude-protocol.
 //
 // Uso: node sonda.mjs <escenario> <archivo-salida.jsonl>
-// Escenarios: basico | denegar | subagente
+// Escenarios: basico | denegar | editar | mcp | subagente
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { mkdtempSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir, homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const [escenario, salida] = process.argv.slice(2)
 if (!escenario || !salida) {
@@ -36,6 +37,10 @@ const args = [
   '--setting-sources=project,local',
   '--strict-mcp-config'
 ]
+if (escenario === 'mcp') {
+  const servidor = join(dirname(fileURLToPath(import.meta.url)), 'mcp-eco.mjs')
+  args.push('--mcp-config', JSON.stringify({ mcpServers: { prueba: { command: process.execPath, args: [servidor] } } }))
+}
 const hijo = spawn(cli, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] })
 const t0 = Date.now()
 const lineas = []
@@ -94,6 +99,17 @@ const escenarios = {
     politica = 'deny'
     await control({ subtype: 'initialize' })
     usuario('Usa la herramienta Write para crear hola.txt con el texto "hola". Si no te dejan, termina sin reintentar.')
+    await resultado()
+  },
+  async editar() {
+    writeFileSync(join(cwd, 'notas.txt'), 'uno\ndos\ntres\n')
+    await control({ subtype: 'initialize' })
+    usuario('En notas.txt cambia la línea "dos" por "DOS" usando la herramienta Edit. No hagas nada más.')
+    await resultado()
+  },
+  async mcp() {
+    await control({ subtype: 'initialize' })
+    usuario('Llama a la herramienta mcp__prueba__eco con texto "hola" y después a mcp__prueba__falla. Luego responde solo "listo".')
     await resultado()
   },
   async subagente() {
