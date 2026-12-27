@@ -37,7 +37,7 @@ conversación) con su estado. Reglas:
 | Servidor de hooks para pestañas terminal (`deck-hooks`) | Terminado | Prefiere el puerto 43118; si está ocupado (es el del acceso remoto de la app Electron) toma uno libre y cada terminal lo lleva en su entorno. Probado con `claude -p` real en una terminal de `deck-pty`; `Notification` solo con el comando real, no con el CLI. |
 | Sprint de Azure DevOps vía MCP `azure-devops` (`deck-sprint`) | En curso | Backend implementado y probado solo con un servidor MCP falso. Falta: probarlo con el servidor real (requiere las credenciales del usuario) y el panel. Quién: frontend. |
 | Terminal PowerShell integrada (ConPTY) | En curso | Backend terminado: `deck-pty` (5 tests con ConPTY real) e historial en `deck-store`. Falta la pestaña. Quién: frontend. |
-| Búsqueda global de chats | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
+| Búsqueda global de chats | Terminado | Frontend 4913e96 (paleta y panel de sesiones). |
 | Acceso remoto desde el móvil | Encolado | Motivo: fuera de la primera versión por decisión del usuario. Desbloquea: decisión del usuario. La API Comando/Evento ya es serializable para añadirlo. |
 | Agente ODD para Claude Code | Terminado | Skill `odd` (`.claude/skills/odd/`) + subagente `odd-verificador`; `claude` los reconoce. Instalados a nivel de este proyecto; para usarlos en todos, copiarlos a `~/.claude/`. |
 
@@ -56,8 +56,8 @@ conversación) con su estado. Reglas:
 | Renombrar sesiones, ancho fijo de pestañas, panel global de sesiones | Terminado | Backend 75a2940; frontend 6b91cef. El título manual vive en la pestaña (decisión: si se cierra, se pierde). |
 | Pantalla de autocompactado, copiar código y comandos, markdown completo, paridad de UI con la app Electron | Terminado | Frontend 6b91cef. Sin probar en ejecución: «Copiado» y adjuntos (no se pisó el portapapeles del usuario). Snippets, resumen de archivos por turno y reintentar con otro modelo siguen en la cola del frontend. |
 | Atajos de la app Electron mejorados (Ctrl+Tab, Ctrl+1..9, hoja de atajos) y modo «Solo chat» | Terminado | Frontend 6b91cef. Hoja de atajos con Ctrl+/; Ctrl+Tab por uso reciente con vista previa. |
-| Centro de mando y chat amplio | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
-| Paleta de comandos, notificaciones de estado, modo bandeja | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
+| Centro de mando y chat amplio | Terminado | Frontend ccd8fd2. |
+| Paleta de comandos, notificaciones de estado, modo bandeja | Terminado | Frontend 6b91cef (paleta) y 628c0f6 (avisos, bandeja, instancia única). |
 | Ajustes de backend pedidos por el frontend | Terminado | Backend listo (ver su tabla); falta consumirlos en la interfaz. |
 
 ## Decisiones
