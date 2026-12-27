@@ -247,7 +247,17 @@ impl Deck {
                     .font_weight(FontWeight::SEMIBOLD)
             })
             .when(!activa, |d| d.hover(|s| s.bg(t.hover)))
-            .child(simbolo(estado, 14., t, cx))
+            .child(if p.dormida && p.con_historia && p.error.is_none() {
+                div()
+                    .w(px(14.))
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .child(icono("ui/pausa.svg", 10., t.texto_2))
+                    .into_any_element()
+            } else {
+                simbolo(estado, 14., t, cx).into_any_element()
+            })
             .map(|d| match campo {
                 Some(c) => d.child(
                     div()
@@ -446,8 +456,13 @@ impl Deck {
         if let Some(i) = abierta {
             self.elegir_pestana(i, window, cx);
             if let Some(q) = buscar {
-                let id = self.pestanas[i].id.clone();
-                self.poner_busqueda(&id, &q, cx);
+                let p = &mut self.pestanas[i];
+                if p.sesion.is_none() {
+                    p.buscar_al_conectar = Some(q);
+                } else {
+                    let id = p.id.clone();
+                    self.poner_busqueda(&id, &q, cx);
+                }
             }
             return;
         }

@@ -397,7 +397,6 @@ impl Deck {
             .max(CHAT_MIN);
 
         let centro = match a {
-            None if p.dormida => self.pestana_dormida(p, t, cx),
             None => div()
                 .flex_1()
                 .min_w_0()
@@ -408,7 +407,11 @@ impl Deck {
                 .child(if p.parada {
                     "La sesión no está en marcha"
                 } else {
-                    "Retomando la sesión…"
+                    if p.dormida {
+                        "Leyendo la conversación…"
+                    } else {
+                        "Retomando la sesión…"
+                    }
                 }),
             Some(a) => match p.vista {
                 Vista::Amplio => self.lista_agentes(p, a, t, cx),
@@ -519,7 +522,8 @@ impl Deck {
             }))
             .children(self.actual().map(|p| {
                 div().flex_none().child(match (&p.sesion, p.parada) {
-                    _ if p.dormida => "Sesión sin abrir",
+                    _ if p.dormida && p.con_historia => "En pausa · se reanuda al escribir",
+                    _ if p.dormida => "Se inicia al escribir",
                     (_, true) => "Sesión detenida",
                     (None, _) if p.tui.is_none() => "Retomando la sesión…",
                     _ => "Se retoma al reiniciar",

@@ -192,6 +192,16 @@ impl Sesion {
         })
     }
 
+    /// Una conversación guardada, sin proceso detrás: lo que se le envíe se
+    /// ignora.
+    pub fn de_lectura(pestana: impl Into<String>, actividad: Actividad) -> Sesion {
+        Sesion {
+            pestana: pestana.into(),
+            comandos: async_channel::unbounded().0,
+            actividad: Arc::new(RwLock::new(actividad)),
+        }
+    }
+
     pub fn enviar(&self, comando: Comando) {
         let _ = self.comandos.try_send(comando);
     }
@@ -446,4 +456,20 @@ pub(crate) fn ahora_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn una_de_lectura_no_reacciona_a_comandos() {
+        let s = Sesion::de_lectura("t", Actividad::new());
+        s.enviar(Comando::Enviar {
+            texto: "hola".into(),
+        });
+        s.enviar(Comando::Cerrar);
+        assert!(s.actividad().linea.is_empty());
+        assert!(!s.actividad().ocupado);
+    }
 }

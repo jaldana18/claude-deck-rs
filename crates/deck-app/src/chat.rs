@@ -186,6 +186,7 @@ impl Deck {
                         .pt(px(10.))
                         .pb(px(14.))
                         .children(self.aviso_sesion(p, t, cx))
+                        .children(self.franja_pausa(p, t, cx))
                         .children(self.aviso_respaldo(p, t, cx))
                         .children(a.and_then(|a| {
                             let primero = a.permisos.first()?;

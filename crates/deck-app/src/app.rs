@@ -236,6 +236,13 @@ pub struct Pestana {
     pub buscar_al_conectar: Option<String>,
     /// Restaurada sin lanzar su proceso, hasta que se abre o se le escribe.
     pub dormida: bool,
+    /// `sesion` es solo la conversación guardada: aún no hay proceso.
+    pub de_lectura: bool,
+    /// Cuándo se escribió el transcript que se está mostrando.
+    pub pintado_ms: Option<u64>,
+    pub pintando: bool,
+    /// Tiene una conversación anterior que retomar.
+    pub con_historia: bool,
     /// Lo escrito con la pestaña dormida se manda en cuanto conecta.
     pub enviar_al_conectar: bool,
     pub modo_pestana: ModoPestana,
@@ -277,7 +284,10 @@ impl Pestana {
         let id = g.id.clone();
         cx.subscribe(&campo, move |d: &mut Deck, _, e, cx| match e {
             EventoCampo::Enviar => d.enviar_mensaje(&id, cx),
-            EventoCampo::Cambio => d.sugerir(&id, cx),
+            EventoCampo::Cambio => {
+                d.despertar_al_teclear(&id, cx);
+                d.sugerir(&id, cx)
+            }
             EventoCampo::Mover(n) => d.mover_sugerencia(&id, *n, cx),
             EventoCampo::Elegir => d.elegir_sugerencia(&id, cx),
             EventoCampo::Historial(n) => d.recorrer_historial(&id, *n, cx),
@@ -320,6 +330,10 @@ impl Pestana {
             consola: 0,
             buscar_al_conectar: None,
             dormida: false,
+            de_lectura: false,
+            pintado_ms: None,
+            pintando: false,
+            con_historia: g.claude_session_id.is_some(),
             enviar_al_conectar: false,
             modo_pestana: g.modo,
             vistos: Vistos::default(),
@@ -357,7 +371,10 @@ impl Pestana {
             return (Estado::Error, Estado::Error.nombre());
         }
         if self.dormida {
-            return (Estado::EnCola, "Sin abrir");
+            return match self.con_historia {
+                true => (Estado::EnCola, "En pausa"),
+                false => (Estado::EnCola, "En reposo"),
+            };
         }
         if let Some(t) = &self.tui {
             return t.estado();
@@ -373,11 +390,16 @@ impl Pestana {
     }
 
     pub fn puede_escribir(&self) -> bool {
-        self.sesion.is_some() && !self.parada
+        self.sesion.is_some() && !self.de_lectura && !self.parada
+    }
+
+    /// Su proceso ya se pidió, pero todavía no contesta.
+    pub fn arrancando(&self) -> bool {
+        !self.dormida && !self.parada && (self.sesion.is_none() || self.de_lectura)
     }
 
     pub fn puede_enviar(&self, cx: &App) -> bool {
-        (self.puede_escribir() || self.dormida)
+        (self.puede_escribir() || self.dormida || self.arrancando())
             && (!self.adjuntos.is_empty() || !self.campo.read(cx).texto().trim().is_empty())
     }
 
@@ -406,10 +428,25 @@ impl Pestana {
             self.cambios_abiertos.clear();
             self.vistos = Vistos::de(&a);
             self.modo = a.salud.modo_permisos.unwrap_or(self.modo);
+            // Otra lectura puede empezar en otro mensaje: las alturas medidas no
+            // valen.
+            self.filas.clear();
+            self.lista.reset(1);
             self.rehacer_filas(&a);
         }
         self.sesion = Some(s);
+        self.de_lectura = false;
         self.lista.set_follow_mode(FollowMode::Tail);
+    }
+
+    /// Muestra la conversación guardada mientras no hay proceso.
+    pub fn mostrar_guardada(&mut self, s: Sesion) {
+        // Un transcript puede venir de una sesión sin permisos, y retomarla
+        // así exige que el usuario lo pida.
+        let modo = self.modo;
+        self.conectar(s);
+        self.modo = modo;
+        self.de_lectura = true;
     }
 
     fn anotar(&mut self, t: &Tarjeta) {
@@ -734,8 +771,8 @@ impl Deck {
         if let Some(c) = carpeta {
             d.abrir_carpeta(c, cx);
             d.enfocar(window, cx);
-        } else if !estrenada && let Some(id) = d.actual().map(|p| p.id.clone()) {
-            d.despertar(&id, false, cx);
+        } else if let Some(id) = d.actual().map(|p| p.id.clone()) {
+            d.al_mostrar(&id, !estrenada, cx);
             d.enfocar(window, cx);
         }
         d
@@ -813,7 +850,7 @@ impl Deck {
             return;
         };
         // Los primeros eventos pueden adelantarse a la respuesta de `abrir`.
-        if p.sesion.is_none()
+        if (p.sesion.is_none() || p.de_lectura)
             && let Some(s) = sesion
         {
             p.conectar(s);
@@ -885,13 +922,17 @@ impl Deck {
         if pendiente {
             self.enviar_mensaje(id, cx);
         }
+        self.buscar_lo_pendiente(id, cx);
+        cx.notify();
+    }
+
+    pub fn buscar_lo_pendiente(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(q) = self
             .pestana_de(id)
             .and_then(|p| p.buscar_al_conectar.take())
         {
             self.poner_busqueda(id, &q, cx);
         }
-        cx.notify();
     }
 
     pub fn actual(&self) -> Option<&Pestana> {
@@ -953,7 +994,7 @@ impl Deck {
         });
         self.podar_avisos();
         self.al_abrir_panel(cx);
-        self.despertar(&id, false, cx);
+        self.al_mostrar(&id, true, cx);
         self.enfocar(window, cx);
         cx.notify();
     }
@@ -1196,6 +1237,10 @@ impl Deck {
         }
         if p.dormida {
             return self.despertar(&id.to_owned(), true, cx);
+        }
+        if p.arrancando() {
+            p.enviar_al_conectar = true;
+            return;
         }
         let texto = p.campo.update(cx, |c, cx| c.tomar(cx));
         let adjuntos = std::mem::take(&mut p.adjuntos);

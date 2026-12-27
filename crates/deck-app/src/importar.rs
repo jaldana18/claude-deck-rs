@@ -7,9 +7,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use deck_core::{Gestor, transcript};
+use claude_protocol::ModoPermisos;
+use deck_core::{Actividad, Gestor, Sesion, transcript};
 use deck_store::{
-    PestanaGuardada, Store,
+    ModoPestana, PestanaGuardada, Store,
     v1::{self, Importacion},
 };
 use gpui::{prelude::*, *};
@@ -197,8 +198,88 @@ impl Deck {
         let Some(id) = &g.claude_session_id else {
             return false;
         };
-        modificado(&g.cwd, id)
+        transcript::ruta_transcript(&g.cwd, id)
+            .and_then(|r| modificado(&r))
             .is_some_and(|m| en_uso(m, self.soltadas.get(id).copied(), ahora_ms()))
+    }
+
+    /// Al ponerla a la vista, una conversación dormida se lee del disco y
+    /// una terminal, que no se puede leer sin su proceso, se lanza.
+    pub fn al_mostrar(&mut self, id: &str, lanzar_terminal: bool, cx: &mut Context<Self>) {
+        let Some(p) = self.pestana_de(id).filter(|p| p.dormida) else {
+            return;
+        };
+        if p.modo_pestana != ModoPestana::Agentes {
+            if lanzar_terminal {
+                self.despertar(id, false, cx);
+            }
+            return;
+        }
+        if p.pintando {
+            return;
+        }
+        let id = id.to_owned();
+        let estado = self.gestor.estado();
+        let Some(g) = estado.pestanas.into_iter().find(|g| g.id == id) else {
+            return;
+        };
+        let ruta = g
+            .claude_session_id
+            .and_then(|s| transcript::ruta_transcript(&g.cwd, &s));
+        let fecha = ruta.as_deref().and_then(modificado);
+        let Some(p) = self.pestana_de(&id) else {
+            return;
+        };
+        // v1 puede haber seguido con ella desde la última vez.
+        if p.sesion.is_some() && p.pintado_ms == fecha {
+            return;
+        }
+        p.pintando = true;
+        let lectura = cx.background_executor().spawn(async move {
+            ruta.map_or_else(|| Ok(Actividad::new()), |r| transcript::repintar(&r))
+        });
+        cx.spawn(async move |this, cx| {
+            let r = lectura.await;
+            this.update(cx, |d, cx| {
+                let Some(p) = d.pestana_de(&id) else { return };
+                p.pintando = false;
+                // Si ya contesta el proceso, trae la misma conversación al día.
+                if p.sesion.is_some() && !p.de_lectura {
+                    return;
+                }
+                match r {
+                    Ok(a) => {
+                        p.mostrar_guardada(Sesion::de_lectura(id.clone(), a));
+                        p.pintado_ms = fecha;
+                    }
+                    Err(e) => {
+                        p.mostrar_guardada(Sesion::de_lectura(id.clone(), Actividad::new()));
+                        p.error = Some(format!("No se pudo leer la conversación guardada: {e}"));
+                    }
+                }
+                d.titular(&id);
+                d.buscar_lo_pendiente(&id, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Al empezar a escribir se adelanta el arranque. Si otra app la tiene
+    /// abierta no se pregunta hasta enviar: cortaría a media palabra.
+    pub fn despertar_al_teclear(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(p) = self.pestana_de(id) else { return };
+        if !p.dormida || p.campo.read(cx).texto().trim().is_empty() {
+            return;
+        }
+        let estado = self.gestor.estado();
+        if let Some(g) = estado.pestanas.into_iter().find(|g| g.id == id)
+            && !self.sesion_en_uso(&g)
+        {
+            self.despertar_ya(g, false, cx);
+        }
     }
 
     /// Lanza el proceso de una pestaña dormida; no hace nada con las demás.
@@ -232,7 +313,8 @@ impl Deck {
         };
         p.dormida = false;
         p.enviar_al_conectar = enviar;
-        g.modo_permisos = Some(p.modo.como_str().to_owned());
+        let modo = Some(p.modo).filter(|m| *m != ModoPermisos::BypassPermissions);
+        g.modo_permisos = modo.map(|m| m.como_str().to_owned());
         self.lanzar(g, cx);
     }
 
@@ -330,6 +412,41 @@ impl Deck {
         )
     }
 
+    /// Encima del campo de una conversación dormida.
+    pub fn franja_pausa(&self, p: &Pestana, t: &Tema, cx: &mut Context<Self>) -> Option<Div> {
+        if !p.con_historia || !(p.dormida || p.de_lectura && p.arrancando()) {
+            return None;
+        }
+        let texto = if p.sesion.is_none() {
+            "Leyendo la conversación…"
+        } else if p.dormida {
+            "En pausa · se reanuda al escribir"
+        } else {
+            "Reanudando la sesión…"
+        };
+        let id = p.id.clone();
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(espacio::E4)
+                .text_size(px(texto::META.0))
+                .text_color(t.texto_2)
+                .child(icono("ui/pausa.svg", 10., t.texto_2))
+                .child(div().flex_1().min_w_0().child(texto))
+                .when(p.dormida && p.sesion.is_some(), |d| {
+                    d.child(
+                        boton_secundario("reanudar", "Reanudar", 26., t).on_click(cx.listener(
+                            move |d, _, w, cx| {
+                                d.despertar(&id, false, cx);
+                                d.enfocar(w, cx);
+                            },
+                        )),
+                    )
+                }),
+        )
+    }
+
     pub fn pestana_dormida(&self, p: &Pestana, t: &Tema, cx: &mut Context<Self>) -> Div {
         let id = p.id.clone();
         div()
@@ -344,10 +461,10 @@ impl Deck {
                 div()
                     .text_size(px(texto::META.0))
                     .text_color(t.texto_2)
-                    .child("Esta sesión está guardada y aún no se ha abierto aquí."),
+                    .child("Esta terminal está en pausa."),
             )
             .child(
-                boton_secundario("despertar", "Abrir la sesión", 32., t).on_click(cx.listener(
+                boton_secundario("despertar", "Reanudar", 32., t).on_click(cx.listener(
                     move |d, _, w, cx| {
                         d.despertar(&id, false, cx);
                         d.enfocar(w, cx);
@@ -357,8 +474,8 @@ impl Deck {
     }
 }
 
-fn modificado(cwd: &Path, sesion: &str) -> Option<u64> {
-    let m = std::fs::metadata(transcript::ruta_transcript(cwd, sesion)?).ok()?;
+fn modificado(ruta: &Path) -> Option<u64> {
+    let m = std::fs::metadata(ruta).ok()?;
     let d = m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     Some(d.as_millis() as u64)
 }
