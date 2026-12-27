@@ -1,0 +1,10 @@
+[package]
+name = "deck-git"
+description = "Grafo de ramas y commits para el panel Ramas de Claude Deck"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true

@@ -20,10 +20,10 @@ conversación) con su estado. Reglas:
 | Autocompactar | Terminado | `OpcionesDeck.autocompactar`. |
 | Pestañas que sobreviven al reinicio (`deck-store`, `Gestor`) | Terminado | Probado con el ejemplo `resurreccion`. |
 | Subagentes de turnos anteriores al retomar | Encolado | Motivo: el transcript guarda las líneas de subagentes aparte (`isSidechain` y, en versiones nuevas, archivos por subagente); hace falta capturar uno real antes de parsearlo. Desbloquea: capturar una sesión con subagente y retomarla. |
-| Panel de configuración por proyecto: escáner y activar/desactivar reversible (`deck-config`) | En curso | Quién: backend. Port de `configScanner.ts` + `configToggle.ts`. |
-| Grafo de Git (`deck-git`) | En curso | Quién: backend. Port de `gitPanel.ts`. |
+| Panel de configuración por proyecto: escáner y activar/desactivar reversible (`deck-config`) | Terminado | Port de `configScanner.ts` + `configToggle.ts`, mismo formato en disco que la app Electron; 7 tests. |
+| Grafo de Git (`deck-git`) | Terminado | Port de `gitPanel.ts` (rama, cambios, log con carriles); 6 tests. |
 | Servidor de hooks para pestañas terminal (`deck-hooks`, puerto 43118) | Encolado | Motivo: solo lo usan las pestañas de terminal clásico, que aún no existen. Desbloquea: empezar la terminal ConPTY. |
-| Sprint de Azure DevOps vía MCP `azure-devops` | Encolado | Motivo: necesita un cliente MCP propio por stdio y el diseño aún no tiene la UI del panel (Sprint sale como «próximamente»). Desbloquea: terminar `deck-config`, que lee la config MCP que este cliente reutiliza. |
+| Sprint de Azure DevOps vía MCP `azure-devops` | Encolado | Motivo: necesita un cliente MCP propio por stdio y el diseño aún no tiene la UI del panel (Sprint sale como «próximamente»). Desbloquea: la UI del panel Sprint en el diseño (`deck-config` ya está terminado). |
 | Terminal PowerShell integrada (ConPTY) | Encolado | Motivo: necesita un emulador de terminal dentro de GPUI (componente de UI) y la fase 1 del frontend lo deja fuera. Desbloquea: entrega de la fase 1 del frontend. |
 | Búsqueda global de chats | Encolado | Motivo: depende de la UI (buscador de la barra de título). Desbloquea: entrega de la fase 1 del frontend. |
 | Acceso remoto desde el móvil | Encolado | Motivo: fuera de la primera versión por decisión del usuario. Desbloquea: decisión del usuario. La API Comando/Evento ya es serializable para añadirlo. |
