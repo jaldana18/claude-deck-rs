@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::actividad::{Actividad, Cambio};
 use crate::sesion::{Comando, Evento, Lanzador, OpcionesDeck, Sesion};
+use crate::sesiones::{self, OrigenTitulo, SesionEnDisco};
 use crate::transcript;
 
 #[derive(Debug, thiserror::Error)]
@@ -116,10 +117,73 @@ impl Gestor {
             .unwrap()
             .insert(pestana.id.clone(), sesion.clone());
         self.modificar(|e| match e.pestana_mut(&pestana.id) {
-            Some(p) => *p = pestana,
+            Some(p) => *p = conservar_titulo(p, pestana),
             None => e.pestanas.push(pestana),
         })?;
         Ok(sesion)
+    }
+
+    /// Nombre puesto por el usuario. Vacío: la pestaña vuelve a aceptar
+    /// títulos automáticos.
+    pub fn renombrar(&self, pestana: &str, titulo: &str) -> Result<(), ErrorGestor> {
+        let titulo = titulo.trim();
+        self.modificar(|e| {
+            if let Some(p) = e.pestana_mut(pestana) {
+                p.titulo_manual = !titulo.is_empty();
+                if p.titulo_manual {
+                    p.titulo = titulo.to_owned();
+                }
+            }
+        })
+    }
+
+    /// Título deducido por la app; no hace nada si el usuario puso uno.
+    pub fn titulo_automatico(&self, pestana: &str, titulo: &str) -> Result<(), ErrorGestor> {
+        self.modificar(|e| {
+            if let Some(p) = e.pestana_mut(pestana).filter(|p| !p.titulo_manual) {
+                p.titulo = titulo.trim().to_owned();
+            }
+        })
+    }
+
+    /// Pestaña que ya tiene esta sesión de Claude Code. Que además esté en
+    /// marcha lo dice `sesion(&pestana)`.
+    pub fn pestana_de_sesion(&self, session_id: &str) -> Option<String> {
+        self.interno
+            .estado
+            .lock()
+            .unwrap()
+            .pestanas
+            .iter()
+            .find(|p| p.claude_session_id.as_deref() == Some(session_id))
+            .map(|p| p.id.clone())
+    }
+
+    /// Todas las sesiones del PC, señalando las que ya tienen pestaña (con el
+    /// nombre que le puso el usuario). E/S síncrona: no llamar desde el hilo de
+    /// la interfaz.
+    pub fn listar_sesiones(&self) -> std::io::Result<Vec<SesionEnDisco>> {
+        let mut sesiones = sesiones::listar_sesiones()?;
+        self.marcar_pestanas(&mut sesiones);
+        Ok(sesiones)
+    }
+
+    fn marcar_pestanas(&self, sesiones: &mut [SesionEnDisco]) {
+        let estado = self.interno.estado.lock().unwrap();
+        for s in sesiones {
+            let Some(p) = estado
+                .pestanas
+                .iter()
+                .find(|p| p.claude_session_id.as_deref() == Some(&s.session_id))
+            else {
+                continue;
+            };
+            s.pestana = Some(p.id.clone());
+            if p.titulo_manual {
+                s.titulo = p.titulo.clone();
+                s.origen_titulo = OrigenTitulo::Manual;
+            }
+        }
     }
 
     /// Resucita todas las pestañas de agentes guardadas.
@@ -193,6 +257,20 @@ impl Gestor {
     }
 }
 
+/// Quien abre una pestaña puede traer una copia anterior al cambio de nombre:
+/// el título que puso el usuario se conserva.
+fn conservar_titulo(guardada: &PestanaGuardada, entrante: PestanaGuardada) -> PestanaGuardada {
+    if guardada.titulo_manual && !entrante.titulo_manual {
+        PestanaGuardada {
+            titulo: guardada.titulo.clone(),
+            titulo_manual: true,
+            ..entrante
+        }
+    } else {
+        entrante
+    }
+}
+
 /// Opciones del CLI para una pestaña según las preferencias de su proyecto.
 pub fn opciones_para(pestana: &PestanaGuardada, prefs: &PrefsProyecto) -> OpcionesSesion {
     let mut o = OpcionesSesion::nuevas(&pestana.cwd);
@@ -223,6 +301,74 @@ pub fn opciones_para(pestana: &PestanaGuardada, prefs: &PrefsProyecto) -> Opcion
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gestor_en(dir: &std::path::Path) -> Gestor {
+        let lanzar: Lanzador = Arc::new(|f| smol::spawn(f).detach());
+        Gestor::nuevo(
+            Store::en(dir).unwrap(),
+            lanzar,
+            async_channel::unbounded().0,
+        )
+        .unwrap()
+        .0
+    }
+
+    #[test]
+    fn el_titulo_manual_persiste_y_no_lo_pisa_uno_automatico() {
+        let dir = std::env::temp_dir().join(format!("deck-titulos-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let g = gestor_en(&dir);
+        g.modificar(|e| {
+            e.pestanas.push(PestanaGuardada {
+                id: "t1".into(),
+                titulo: "Viejo".into(),
+                claude_session_id: Some("s1".into()),
+                ..Default::default()
+            })
+        })
+        .unwrap();
+        g.titulo_automatico("t1", "Automático").unwrap();
+        assert_eq!(g.estado().pestanas[0].titulo, "Automático");
+        g.renombrar("t1", "  El mío ").unwrap();
+        g.titulo_automatico("t1", "Otro").unwrap();
+
+        // Tras «reiniciar» la app.
+        let g = gestor_en(&dir);
+        assert_eq!(g.estado().pestanas[0].titulo, "El mío");
+        g.titulo_automatico("t1", "Otro").unwrap();
+        assert_eq!(g.estado().pestanas[0].titulo, "El mío");
+
+        // Retomar con una copia vieja de la pestaña tampoco lo pisa.
+        let vieja = PestanaGuardada {
+            titulo: "Viejo".into(),
+            modelo: Some("haiku".into()),
+            ..Default::default()
+        };
+        let p = conservar_titulo(&g.estado().pestanas[0], vieja);
+        assert_eq!((p.titulo.as_str(), p.titulo_manual), ("El mío", true));
+        assert_eq!(p.modelo.as_deref(), Some("haiku"));
+
+        assert_eq!(g.pestana_de_sesion("s1").as_deref(), Some("t1"));
+        assert_eq!(g.pestana_de_sesion("s2"), None);
+        let mut lista = vec![SesionEnDisco {
+            session_id: "s1".into(),
+            cwd: "C:/p".into(),
+            titulo: "del transcript".into(),
+            origen_titulo: OrigenTitulo::Automatico,
+            modificada_ms: 0,
+            mensajes_aprox: 1,
+            rama: None,
+            pestana: None,
+        }];
+        g.marcar_pestanas(&mut lista);
+        assert_eq!(lista[0].pestana.as_deref(), Some("t1"));
+        assert_eq!(lista[0].titulo, "El mío");
+
+        g.renombrar("t1", "").unwrap();
+        g.titulo_automatico("t1", "Otro").unwrap();
+        assert_eq!(g.estado().pestanas[0].titulo, "Otro");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn opciones_respetan_pestana_y_proyecto() {
@@ -263,6 +409,9 @@ mod tests {
             modelo_respaldo: Some("haiku".into()),
             ..p
         };
-        assert_eq!(opciones_para(&p, &PrefsProyecto::default()).modelo_respaldo, None);
+        assert_eq!(
+            opciones_para(&p, &PrefsProyecto::default()).modelo_respaldo,
+            None
+        );
     }
 }

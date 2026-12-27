@@ -879,6 +879,7 @@ dependencies = [
  "claude-protocol",
  "deck-store",
  "futures-lite",
+ "memchr",
  "serde",
  "serde_json",
  "smol",

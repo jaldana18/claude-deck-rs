@@ -26,6 +26,8 @@ pub enum ModoPestana {
 pub struct PestanaGuardada {
     pub id: String,
     pub titulo: String,
+    /// El título lo puso el usuario: uno automático no debe sustituirlo.
+    pub titulo_manual: bool,
     pub cwd: PathBuf,
     pub modo: ModoPestana,
     /// Sesión de Claude Code a retomar con `--resume`.
@@ -45,6 +47,7 @@ impl Default for PestanaGuardada {
         PestanaGuardada {
             id: String::new(),
             titulo: String::new(),
+            titulo_manual: false,
             cwd: PathBuf::new(),
             modo: ModoPestana::Agentes,
             claude_session_id: None,

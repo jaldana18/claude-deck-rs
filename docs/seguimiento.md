@@ -21,6 +21,7 @@ conversación) con su estado. Reglas:
 | Pestañas que sobreviven al reinicio (`deck-store`, `Gestor`) | Terminado | Probado con el ejemplo `resurreccion`. |
 | Subagentes de turnos anteriores al retomar | En curso | Quién: subagente backend (pedido del usuario: terminar lo faltante). |
 | Panel de configuración por proyecto: escáner y activar/desactivar reversible (`deck-config`) | Terminado | Port de `configScanner.ts` + `configToggle.ts`, mismo formato en disco que la app Electron; 7 tests. |
+| Panel global de sesiones: `listar_sesiones()`, sesión ya abierta y renombrar | Terminado | Lee cabecera, cola y muestras; 47 sesiones reales (2 GB) en 0,33 s en debug. `Gestor::listar_sesiones`, `pestana_de_sesion`, `renombrar`, `titulo_automatico`; `titulo_manual` evita que un título automático pise el del usuario. |
 | Grafo de Git (`deck-git`) | Terminado | Port de `gitPanel.ts` (rama, cambios, log con carriles); 6 tests. |
 | Servidor de hooks para pestañas terminal (`deck-hooks`, puerto 43118) | En curso | Quién: subagente backend (pedido del usuario: terminar lo faltante). |
 | Sprint de Azure DevOps vía MCP `azure-devops` | En curso | Quién: backend (cliente MCP) y luego frontend (panel). |
@@ -42,6 +43,8 @@ conversación) con su estado. Reglas:
 | Pestañas reales con restauración, tema claro/oscuro | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
 | Pulido visual (chat con más jerarquía, superficies, selector de llamadas visibles) | En curso | Quién: subagente frontend. Pedido del usuario tras revisar la fase 1. |
 | Renombrar sesiones, ancho fijo de pestañas, panel global de sesiones | En curso | Quién: backend (`listar_sesiones`, `titulo_manual`) y frontend (UI), con prioridad tras el pulido. |
+| Pantalla de autocompactado, copiar código y comandos, markdown completo, paridad de UI con la app Electron | En curso | Quién: subagente frontend, con prioridad tras el pulido. |
+| Atajos de la app Electron mejorados (Ctrl+Tab, Ctrl+1..9, hoja de atajos) y modo «Solo chat» | En curso | Quién: subagente frontend, misma prioridad que la paridad de UI. |
 | Centro de mando y chat amplio | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
 | Paleta de comandos, notificaciones de estado, modo bandeja | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
 | Ajustes de backend pedidos por el frontend (modo de permisos real, detener subagente, respuesta a AskUserQuestion, datos al retomar, costo por agente) | En curso | Quién: subagente backend (pedido del usuario: terminar lo faltante). |

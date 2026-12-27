@@ -1,0 +1,2 @@
+{"type":"user","isSidechain":false,"cwd":"C:\\Proyectos\\tienda_ñ","gitBranch":"HEAD","message":{"role":"user","content":"<command-name>/revisar</command-name><command-args>pagos</command-args>"}}
+{"type":"assistant","isSidechain":false,"cwd":"C:\\Proyectos\\tienda_ñ","gitBranch":"HEAD","message":{"role":"assistant","content":[{"type":"text","text":"Ok"}]}}
