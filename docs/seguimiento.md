@@ -33,13 +33,14 @@ conversación) con su estado. Reglas:
 
 | Pieza | Estado | Detalle |
 |---|---|---|
-| Ventana GPUI con la estructura del diseño | En curso | Quién: subagente frontend. |
-| Chat con compositor, modelo, modo de permisos y detener | En curso | Quién: subagente frontend. |
-| Permisos pegados al campo de texto | En curso | Quién: subagente frontend. |
-| Vista Flujo con tarjetas de herramientas y MCP, diff | En curso | Quién: subagente frontend. |
-| Vistas Detalle y Global | En curso | Quién: subagente frontend (si le alcanza en la fase 1). |
-| Panel Salud | En curso | Quién: subagente frontend. |
-| Pestañas reales con restauración, tema claro/oscuro | En curso | Quién: subagente frontend. |
+| Ventana GPUI con la estructura del diseño | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
+| Chat con compositor, modelo, modo de permisos y detener | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
+| Permisos pegados al campo de texto | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
+| Vista Flujo con tarjetas de herramientas y MCP, diff | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
+| Vistas Detalle y Global | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
+| Panel Salud | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
+| Pestañas reales con restauración, tema claro/oscuro | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
 | Centro de mando y chat amplio | Encolado | Motivo: fuera de la fase 1 para que sea pequeña y demostrable. Desbloquea: aprobación de la fase 1. |
 | Paneles en mosaico (dividir, mover, deshacer cierre) | Encolado | Motivo: el diseño de Claude Deck 2 fija una estructura (chat + vista + barra lateral) y no define mosaico; hay que decidir si se mantiene el pedido original. Desbloquea: decisión del usuario. |
-| Paleta de comandos, notificaciones de estado, modo bandeja | Encolado | Motivo: se montan sobre la ventana de la fase 1. Desbloquea: entrega de la fase 1 del frontend. |
+| Paleta de comandos, notificaciones de estado, modo bandeja | Encolado | Motivo: la fase 1 ya está entregada, falta que el usuario la revise y apruebe la fase 2. Desbloquea: aprobación del usuario. |
+| Ajustes de backend pedidos por el frontend (modo de permisos real, detener subagente, respuesta a AskUserQuestion, datos al retomar, costo por agente) | Encolado | Motivo: se priorizan tras revisar la fase 1 con el usuario. Desbloquea: revisión de la fase 1. |
