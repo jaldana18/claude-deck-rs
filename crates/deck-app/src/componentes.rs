@@ -1,0 +1,302 @@
+//! Piezas visuales compartidas por las vistas.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{prelude::*, *};
+
+use crate::presentacion::{Linea, Signo, Tipo};
+use crate::tema::{Estado, Tema, codigo, fuente};
+
+pub fn icono(ruta: &'static str, lado: f32, color: impl Into<Hsla>) -> Svg {
+    svg()
+        .path(ruta)
+        .size(px(lado))
+        .flex_none()
+        .text_color(color.into())
+}
+
+/// Símbolo del estado. Gira o late mientras hay trabajo en curso, salvo que
+/// Windows pida reducir el movimiento.
+pub fn simbolo(e: Estado, lado: f32, t: &Tema, cx: &App) -> Svg {
+    let s = icono(e.icono(), lado, t.estado(e));
+    if cx.reduce_motion() {
+        return s;
+    }
+    match e {
+        Estado::Ejecutando => s.with_timed_transformation(
+            TimedTransformation::rotation(Duration::from_millis(1400), Transformation::default())
+                .with_max_fps(30.),
+        ),
+        Estado::Pensando => s.with_timed_transformation(
+            TimedTransformation::new(Duration::from_millis(800))
+                .from(Transformation::alpha(1.))
+                .to(Transformation::alpha(0.35))
+                .alternate()
+                .with_max_fps(30.),
+        ),
+        _ => s,
+    }
+}
+
+pub fn color_tipo(tipo: Tipo, t: &Tema) -> Rgba {
+    match tipo {
+        Tipo::Mcp => t.mcp,
+        Tipo::Api => t.api,
+        _ => t.texto,
+    }
+}
+
+/// Cuadro de color con el icono de la herramienta.
+pub fn ficha(tipo: Tipo, lado: f32, t: &Tema) -> Div {
+    let (fondo, color) = match tipo {
+        Tipo::Mcp => (t.mcp, t.sobre_color),
+        Tipo::Api => (t.api, t.sobre_color),
+        Tipo::Bash => (t.codigo_fondo, rgb(codigo::TEXTO)),
+        _ => (t.reposo, t.sobre_color),
+    };
+    div()
+        .size(px(lado))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px((lado * 0.22).clamp(4., 8.)))
+        .bg(fondo)
+        .child(icono(tipo.icono(), lado * 0.56, color))
+}
+
+fn boton(id: impl Into<ElementId>, texto: impl Into<SharedString>, alto: f32) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(alto))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .px(px(12.))
+        .rounded(px(6.))
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .child(texto.into())
+}
+
+pub fn boton_primario(
+    id: impl Into<ElementId>,
+    texto: impl Into<SharedString>,
+    alto: f32,
+    t: &Tema,
+) -> Stateful<Div> {
+    boton(id, texto, alto)
+        .bg(t.acento)
+        .text_color(t.sobre_color)
+        .font_weight(FontWeight::SEMIBOLD)
+        .hover(|s| s.opacity(0.9))
+}
+
+pub fn boton_secundario(
+    id: impl Into<ElementId>,
+    texto: impl Into<SharedString>,
+    alto: f32,
+    t: &Tema,
+) -> Stateful<Div> {
+    let hover = t.hover;
+    boton(id, texto, alto)
+        .border_1()
+        .border_color(t.borde_fuerte)
+        .bg(t.superficie)
+        .font_weight(FontWeight::MEDIUM)
+        .hover(move |s| s.bg(hover))
+}
+
+pub fn boton_icono(
+    id: impl Into<ElementId>,
+    ruta: &'static str,
+    lado: f32,
+    pista: &'static str,
+    t: &Tema,
+) -> Stateful<Div> {
+    let hover = t.hover;
+    div()
+        .id(id)
+        .size(px(26.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(icono(ruta, lado, t.texto_2))
+        .tooltip(pista_de(pista))
+}
+
+struct Pista(SharedString);
+
+impl Render for Pista {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *cx.global::<Tema>();
+        div()
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(t.borde)
+            .bg(t.superficie)
+            .text_color(t.texto)
+            .font_family(fuente::INTERFAZ)
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .child(self.0.clone())
+    }
+}
+
+pub fn pista_de(
+    texto: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let texto = texto.into();
+    move |_, cx| {
+        let texto = texto.clone();
+        cx.new(|_| Pista(texto)).into()
+    }
+}
+
+/// Selector de segmentos sobre fondo hundido.
+pub fn segmentos<V: Copy + PartialEq + 'static>(
+    id: &'static str,
+    opciones: &[(V, &'static str)],
+    activo: V,
+    t: &Tema,
+    elegir: impl Fn(V, &mut Window, &mut App) + 'static,
+) -> Div {
+    let elegir = Rc::new(elegir);
+    div()
+        .flex()
+        .flex_none()
+        .p(px(2.))
+        .rounded(px(7.))
+        .bg(t.hundido)
+        .children(opciones.iter().enumerate().map(|(i, (v, nombre))| {
+            let (v, elegir) = (*v, elegir.clone());
+            let es = v == activo;
+            div()
+                .id((id, i))
+                .h(px(26.))
+                .flex()
+                .items_center()
+                .px(px(12.))
+                .rounded(px(5.))
+                .cursor_pointer()
+                .text_color(if es { t.texto } else { t.texto_2 })
+                .when(es, |d| d.bg(t.superficie).font_weight(FontWeight::SEMIBOLD))
+                .child(*nombre)
+                .on_click(move |_, w, cx| elegir(v, w, cx))
+        }))
+}
+
+pub fn mono(texto: impl Into<SharedString>) -> Div {
+    div().font_family(fuente::CODIGO).child(texto.into())
+}
+
+/// Bloque oscuro con desplazamiento propio.
+pub fn bloque_texto(
+    id: impl Into<ElementId>,
+    texto: impl Into<SharedString>,
+    apagado: bool,
+    t: &Tema,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .overflow_y_scroll()
+        .rounded(px(6.))
+        .bg(t.codigo_fondo)
+        .text_color(rgb(if apagado {
+            codigo::TEXTO_2
+        } else {
+            codigo::TEXTO
+        }))
+        .font_family(fuente::CODIGO)
+        .text_size(px(12.))
+        .line_height(px(18.))
+        .px(px(10.))
+        .py(px(7.))
+        .child(div().w_full().child(texto.into()))
+}
+
+pub fn fila_diff(l: &Linea) -> Div {
+    let (fondo, color, signo) = match l.signo {
+        Signo::Mas => (Some(codigo::FILA_AGREGADA), codigo::VERDE, " +"),
+        Signo::Menos => (Some(codigo::FILA_QUITADA), codigo::ROJO, " -"),
+        Signo::Igual | Signo::Salto => (None, codigo::TEXTO_2, "  "),
+    };
+    let numero = l.numero.map(|n| n.to_string()).unwrap_or_default();
+    div()
+        .h(px(19.))
+        .min_w_full()
+        .flex()
+        .pr(px(14.))
+        .whitespace_nowrap()
+        .when_some(fondo, |d, f| d.bg(rgb(f)))
+        .child(
+            div()
+                .w(px(58.))
+                .flex_none()
+                .pr(px(12.))
+                .text_right()
+                .text_color(rgb(color))
+                .child(format!("{numero}{signo}")),
+        )
+        .child(
+            div()
+                .flex_none()
+                .when(l.signo == Signo::Salto, |d| {
+                    d.text_color(rgb(codigo::TEXTO_2))
+                })
+                .child(l.texto.clone()),
+        )
+}
+
+fn caja_codigo(t: &Tema) -> Div {
+    div()
+        .bg(t.codigo_fondo)
+        .text_color(rgb(codigo::TEXTO))
+        .font_family(fuente::CODIGO)
+        .text_size(px(12.))
+        .line_height(px(19.))
+        .py(px(6.))
+        .overflow_hidden()
+}
+
+/// Diff o archivo completo; solo se pintan las filas visibles.
+pub fn bloque_diff(id: impl Into<ElementId>, lineas: Rc<Vec<Linea>>, t: &Tema) -> Div {
+    let mas_ancha = lineas
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, l)| l.texto.chars().count())
+        .map(|(i, _)| i);
+    let n = lineas.len();
+    caja_codigo(t).rounded(px(7.)).child(
+        uniform_list(id, n, move |r, _, _| {
+            r.map(|i| fila_diff(&lineas[i])).collect::<Vec<_>>()
+        })
+        .with_width_from_item(mas_ancha)
+        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+        .size_full(),
+    )
+}
+
+pub fn diff_corto(lineas: &[Linea], max: usize, t: &Tema) -> Div {
+    caja_codigo(t).children(lineas.iter().take(max).map(fila_diff))
+}
+
+pub fn mas_menos(mas: usize, menos: usize, t: &Tema) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(8.))
+        .font_family(fuente::CODIGO)
+        .text_size(px(12.))
+        .child(div().text_color(t.terminado).child(format!("+{mas}")))
+        .child(div().text_color(t.error).child(format!("-{menos}")))
+}

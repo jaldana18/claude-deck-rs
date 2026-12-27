@@ -1,0 +1,18 @@
+[package]
+name = "deck-app"
+description = "Interfaz de escritorio de Claude Deck (GPUI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+deck-core = { path = "../deck-core" }
+deck-store = { path = "../deck-store" }
+claude-protocol = { path = "../claude-protocol" }
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+pulldown-cmark = { version = "0.13", default-features = false }
+serde_json.workspace = true
+async-channel.workspace = true
+unicode-segmentation = "1"

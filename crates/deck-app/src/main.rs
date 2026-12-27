@@ -1,0 +1,122 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+//! Interfaz de Claude Deck.
+//!
+//!   deck-app [carpeta]
+//!
+//! Con una carpeta, abre además una pestaña en ese proyecto. `DECK_DATOS`
+//! cambia el directorio donde se guarda el estado, para probar sin tocar el
+//! del usuario.
+
+mod app;
+mod campo;
+mod chat;
+mod componentes;
+mod detalle;
+mod flujo;
+mod global;
+mod markdown;
+mod presentacion;
+mod recursos;
+mod salud;
+mod tema;
+mod ventana;
+
+use std::path::PathBuf;
+
+use deck_store::Store;
+use gpui::{prelude::*, *};
+
+use app::Deck;
+
+fn main() {
+    let carpeta = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .and_then(|p| std::path::absolute(p).ok());
+
+    gpui_platform::application()
+        .with_assets(recursos::Recursos)
+        .run(move |cx: &mut App| {
+            if let Err(e) = iniciar(carpeta, cx) {
+                eprintln!("no se pudo iniciar Claude Deck: {e}");
+                cx.quit();
+            }
+        });
+}
+
+fn iniciar(carpeta: Option<PathBuf>, cx: &mut App) -> Result<()> {
+    recursos::cargar_fuentes(cx)?;
+    cx.set_reduce_motion(!animaciones_de_windows());
+    cx.bind_keys(campo::atajos());
+    cx.bind_keys(app::atajos());
+
+    let store = match std::env::var_os("DECK_DATOS") {
+        Some(d) => Store::en(d)?,
+        None => Store::por_defecto()?,
+    };
+    let (gestor, apartado, eventos) = Deck::crear_gestor(store, cx)?;
+    cx.set_global(app::tema_de(&gestor.estado().ajustes));
+
+    let opciones = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(1600.), px(1000.)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(1000.), px(600.))),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Claude Deck".into()),
+            appears_transparent: true,
+            traffic_light_position: None,
+        }),
+        ..Default::default()
+    };
+    let ventana = cx.open_window(opciones, |window, cx| {
+        let deck = cx.new(|cx| Deck::nuevo(gestor, apartado, eventos, carpeta, window, cx));
+        let d = deck.clone();
+        window.on_window_should_close(cx, move |_, cx| {
+            d.read(cx).despedir();
+            true
+        });
+        deck
+    });
+    cx.spawn(async move |cx| {
+        if let Err(e) = ventana.await {
+            eprintln!("no se pudo abrir la ventana: {e}");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+    cx.on_window_closed(|cx, _| cx.quit()).detach();
+    cx.activate(true);
+    Ok(())
+}
+
+/// Configuración › Accesibilidad › Efectos visuales › Efectos de animación.
+#[cfg(windows)]
+fn animaciones_de_windows() -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SystemParametersInfoW(
+            accion: u32,
+            param: u32,
+            dato: *mut std::ffi::c_void,
+            ini: u32,
+        ) -> i32;
+    }
+    const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+    let mut activas: i32 = 1;
+    // SAFETY: esta acción escribe un BOOL (i32) en `dato`, que vive durante
+    // toda la llamada.
+    let ok = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut activas).cast(), 0)
+    };
+    ok == 0 || activas != 0
+}
+
+#[cfg(not(windows))]
+fn animaciones_de_windows() -> bool {
+    true
+}
