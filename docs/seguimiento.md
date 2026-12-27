@@ -24,8 +24,8 @@ conversación) con su estado. Reglas:
 | Grafo de Git (`deck-git`) | Terminado | Port de `gitPanel.ts` (rama, cambios, log con carriles); 6 tests. |
 | Servidor de hooks para pestañas terminal (`deck-hooks`, puerto 43118) | Encolado | Motivo: solo lo usan las pestañas de terminal clásico, que aún no existen. Desbloquea: empezar la terminal ConPTY. |
 | Sprint de Azure DevOps vía MCP `azure-devops` | Encolado | Motivo: necesita un cliente MCP propio por stdio y el diseño aún no tiene la UI del panel (Sprint sale como «próximamente»). Desbloquea: la UI del panel Sprint en el diseño (`deck-config` ya está terminado). |
-| Terminal PowerShell integrada (ConPTY) | Encolado | Motivo: necesita un emulador de terminal dentro de GPUI (componente de UI) y la fase 1 del frontend lo deja fuera. Desbloquea: entrega de la fase 1 del frontend. |
-| Búsqueda global de chats | Encolado | Motivo: depende de la UI (buscador de la barra de título). Desbloquea: entrega de la fase 1 del frontend. |
+| Terminal PowerShell integrada (ConPTY) | Encolado | Motivo: la fase 1 ya está entregada y el usuario la está revisando en la app; tocar la UI ahora mezclaría cambios con su revisión. Desbloquea: fin de la revisión de la fase 1. |
+| Búsqueda global de chats | Encolado | Motivo: la UI ya existe, pero el usuario está revisando la fase 1 y la búsqueda va en la barra de título que revisa. Desbloquea: fin de la revisión de la fase 1. |
 | Acceso remoto desde el móvil | Encolado | Motivo: fuera de la primera versión por decisión del usuario. Desbloquea: decisión del usuario. La API Comando/Evento ya es serializable para añadirlo. |
 | Agente ODD para Claude Code | Terminado | Skill `odd` (`.claude/skills/odd/`) + subagente `odd-verificador`; `claude` los reconoce. Instalados a nivel de este proyecto; para usarlos en todos, copiarlos a `~/.claude/`. |
 
