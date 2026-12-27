@@ -1,0 +1,5 @@
+{"type":"user","isSidechain":false,"cwd":"C:\\Proyectos\\tienda_ñ","message":{"role":"user","content":"<command-name>/clear</command-name><command-args></command-args>"}}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-01T10:00:00.000Z","sessionId":"11111111-0000-4000-8000-000000000001"}
+{"type":"user","isMeta":true,"isSidechain":false,"cwd":"C:\\Proyectos\\tienda_ñ","gitBranch":"main","message":{"role":"user","content":"Aviso interno que no es un prompt"},"timestamp":"2026-12-01T10:00:00.000Z"}
+{"type":"user","isSidechain":false,"cwd":"C:\\Proyectos\\tienda_ñ","gitBranch":"main","message":{"role":"user","content":[{"type":"text","text":"Arregla el\n  carrito de la compra porque al añadir dos veces el mismo producto se duplica la línea del pedido"}]},"timestamp":"2026-12-01T10:00:01.000Z"}
+{"type":"assistant","isSidechain":false,"cwd":"C:\\Proyectos\\tienda_ñ\\src","gitBranch":"carrito","message":{"role":"assistant","content":[{"type":"text","text":"Hecho"}]},"timestamp":"2026-12-01T10:00:02.000Z"}

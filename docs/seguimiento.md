@@ -21,6 +21,7 @@ conversación) con su estado. Reglas:
 | Pestañas que sobreviven al reinicio (`deck-store`, `Gestor`) | Terminado | Probado con el ejemplo `resurreccion`. |
 | Subagentes de turnos anteriores al retomar | En curso | Quién: subagente backend (pedido del usuario: terminar lo faltante). |
 | Panel de configuración por proyecto: escáner y activar/desactivar reversible (`deck-config`) | Terminado | Port de `configScanner.ts` + `configToggle.ts`, mismo formato en disco que la app Electron; 7 tests. |
+| Panel global de sesiones: `listar_sesiones()`, sesión ya abierta y renombrar | Terminado | Lee cabecera, cola y muestras; 47 sesiones reales (2 GB) en 0,33 s en debug. `Gestor::listar_sesiones`, `pestana_de_sesion`, `renombrar`, `titulo_automatico`; `titulo_manual` evita que un título automático pise el del usuario. |
 | Grafo de Git (`deck-git`) | Terminado | Port de `gitPanel.ts` (rama, cambios, log con carriles); 6 tests. |
 | Servidor de hooks para pestañas terminal (`deck-hooks`, puerto 43118) | En curso | Quién: subagente backend (pedido del usuario: terminar lo faltante). |
 | Sprint de Azure DevOps vía MCP `azure-devops` | En curso | Quién: backend (cliente MCP) y luego frontend (panel). |
