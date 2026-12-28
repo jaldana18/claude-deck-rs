@@ -52,6 +52,8 @@ pub struct Aplicado {
     pub proyectos: usize,
 }
 
+const SIN_PERMISOS: &str = "bypassPermissions";
+
 /// `dir` es la carpeta de datos de v1 (`%APPDATA%\claude-deck`).
 pub fn leer(dir: &Path) -> io::Result<Importacion> {
     let ruta = dir.join("deck-state.json");
@@ -100,7 +102,7 @@ fn convertir(v: &Value, scrollback: impl Fn(&str) -> Option<String>) -> Importac
     let global = v["globalSettings"]["autoCompactTokens"]
         .as_f64()
         .unwrap_or(AUTOCOMPACTADO_V1);
-    let (mut sin_permisos, mut otros_cli, mut parametros, mut paneles) = (0, 0, 0, 0);
+    let (mut otros_cli, mut parametros, mut paneles) = (0, 0, 0);
     for t in v["tabs"].as_array().into_iter().flatten() {
         let (Some(id), Some(cwd)) = (texto(&t["id"]), texto(&t["cwd"])) else {
             continue;
@@ -119,8 +121,7 @@ fn convertir(v: &Value, scrollback: impl Fn(&str) -> Option<String>) -> Importac
                 .any(|(k, v)| !k.starts_with("autoCompact") && !v.is_null())
         }));
         let permisos = texto(&t["permissionMode"]);
-        let bypass = permisos.as_deref() == Some("bypassPermissions");
-        sin_permisos += usize::from(bypass);
+        let sin_permisos = permisos.as_deref() == Some(SIN_PERMISOS);
 
         let clave = clave_proyecto(Path::new(&cwd));
         let i = match proyectos.iter().position(|(c, _)| *c == clave) {
@@ -157,7 +158,8 @@ fn convertir(v: &Value, scrollback: impl Fn(&str) -> Option<String>) -> Importac
                     .filter(|_| modo != ModoPestana::Consola),
                 modelo: texto(&t["model"]),
                 modelo_respaldo: texto(&t["fallbackModel"]),
-                modo_permisos: permisos.filter(|_| !bypass),
+                modo_permisos: permisos,
+                auto_total_confirmado: sin_permisos,
                 creada_ms: t["createdAt"].as_u64().unwrap_or(0),
             },
         });
@@ -182,7 +184,6 @@ fn convertir(v: &Value, scrollback: impl Fn(&str) -> Option<String>) -> Importac
     }
 
     for (n, nota) in [
-        (sin_permisos, "sin permisos, que ahora preguntan"),
         (parametros, "con instrucciones o parámetros del modelo"),
         (otros_cli, "de otro CLI, abiertas como PowerShell"),
         (paneles, "con paneles divididos, que quedan en uno"),
@@ -249,6 +250,23 @@ fn carpeta(cwd: &Path) -> String {
 impl Importacion {
     /// Añade lo que falte. Lo que ya está en la app nueva manda: repetirlo no
     /// duplica ni pisa nada.
+    /// Devuelve el modo sin permisos a las pestañas ya importadas que lo
+    /// perdieron. Las que tienen otro modo guardado no se tocan.
+    pub fn corregir_permisos(&self, e: &mut EstadoDeck) -> usize {
+        let mut n = 0;
+        for g in self.pestanas.iter().map(|p| &p.guardada) {
+            if g.modo_permisos.as_deref() != Some(SIN_PERMISOS) {
+                continue;
+            }
+            if let Some(p) = e.pestana_mut(&g.id).filter(|p| p.modo_permisos.is_none()) {
+                p.modo_permisos = Some(SIN_PERMISOS.to_owned());
+                p.auto_total_confirmado = true;
+                n += 1;
+            }
+        }
+        n
+    }
+
     pub fn aplicar(&self, e: &mut EstadoDeck) -> Aplicado {
         let mut r = Aplicado::default();
         let mut ids: HashSet<String> = e.pestanas.iter().map(|p| p.id.clone()).collect();
@@ -379,7 +397,7 @@ mod tests {
         assert_eq!(p[0].claude_session_id.as_deref(), Some("s-1"));
         assert_eq!(p[0].modelo.as_deref(), Some("opus"));
         assert_eq!(p[0].modelo_respaldo.as_deref(), Some("sonnet"));
-        assert_eq!(p[0].modo_permisos, None);
+        assert_eq!(p[0].modo_permisos.as_deref(), Some("bypassPermissions"));
         assert_eq!(p[1].modo_permisos.as_deref(), Some("plan"));
         assert_eq!(r.activa.as_deref(), Some("v1-bbb"));
         assert_eq!(r.pestanas[0].historial, None);
@@ -387,7 +405,7 @@ mod tests {
             r.pestanas[1].historial.as_deref(),
             Some("\x1b[32mhola\x1b[0m\r\n")
         );
-        assert_eq!(r.notas.len(), 4);
+        assert_eq!(r.notas.len(), 3);
 
         let prefs = |c: &str| r.proyectos.iter().find(|(k, _)| k == c).map(|(_, p)| p);
         let tienda = prefs("c:\\demo\\tienda").unwrap();
@@ -412,6 +430,24 @@ mod tests {
         );
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn las_ya_importadas_recuperan_su_modo_si_no_eligieron_otro() {
+        let r = convertir(&ejemplo(), |_| None);
+        let mut e = EstadoDeck::default();
+        r.aplicar(&mut e);
+        e.pestanas[0].modo_permisos = None;
+        e.pestanas[1].modo_permisos = None;
+        assert_eq!(r.corregir_permisos(&mut e), 1);
+        assert_eq!(
+            e.pestanas[0].modo_permisos.as_deref(),
+            Some("bypassPermissions")
+        );
+        assert_eq!(e.pestanas[1].modo_permisos, None);
+
+        e.pestanas[0].modo_permisos = Some("default".into());
+        assert_eq!(r.corregir_permisos(&mut e), 0);
     }
 
     #[test]

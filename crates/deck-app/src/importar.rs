@@ -7,7 +7,6 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use claude_protocol::ModoPermisos;
 use deck_core::{Actividad, Gestor, Sesion, transcript};
 use deck_store::{
     ModoPestana, PestanaGuardada, Store,
@@ -117,6 +116,40 @@ pub fn al_estrenar(gestor: &Gestor, almacen: &Store) -> Option<String> {
     })
 }
 
+const PERMISOS_CORREGIDOS: &str = "v1_permisos_corregidos";
+
+/// Las primeras versiones importaban sin su modo las pestañas en Auto total.
+/// Se corrige una sola vez: después manda lo que se elija aquí.
+pub fn corregir_permisos(gestor: &Gestor) {
+    corregir_desde(origen(), gestor);
+}
+
+fn corregir_desde(origen: Option<PathBuf>, gestor: &Gestor) {
+    let estado = gestor.estado();
+    if estado.ajustes.get(PERMISOS_CORREGIDOS).is_some() {
+        return;
+    }
+    let de_v1 = estado.pestanas.iter().any(|p| p.id.starts_with("v1-"));
+    let importacion = match origen.filter(|d| de_v1 && d.join("deck-state.json").is_file()) {
+        Some(d) => match v1::leer(&d) {
+            Ok(i) => i,
+            // Se vuelve a intentar en el próximo arranque.
+            Err(e) => return eprintln!("no se pudo leer el estado de v1: {e}"),
+        },
+        None => Importacion::default(),
+    };
+    let r = gestor.modificar(|e| {
+        importacion.corregir_permisos(e);
+        if !e.ajustes.is_object() {
+            e.ajustes = json!({});
+        }
+        e.ajustes[PERMISOS_CORREGIDOS] = true.into();
+    });
+    if let Err(e) = r {
+        eprintln!("no se guardó la corrección de permisos: {e}");
+    }
+}
+
 /// Las sesiones que esta app cerró al salir la última vez.
 pub fn soltadas(ajustes: &Value) -> HashMap<String, u64> {
     ajustes
@@ -169,6 +202,7 @@ impl Deck {
             if hecho.pestanas.contains(&g.id) {
                 let p = Pestana::dormida(g, self.solo_chat_nuevas, cx);
                 self.pestanas.push(p);
+                self.guardar_disposicion_de(self.pestanas.len() - 1, cx);
             }
         }
         hecho.contar(&i.notas)
@@ -307,14 +341,12 @@ impl Deck {
         self.despertar_ya(g, enviar, cx);
     }
 
-    fn despertar_ya(&mut self, mut g: PestanaGuardada, enviar: bool, cx: &mut Context<Self>) {
+    fn despertar_ya(&mut self, g: PestanaGuardada, enviar: bool, cx: &mut Context<Self>) {
         let Some(p) = self.pestana_de(&g.id) else {
             return;
         };
         p.dormida = false;
         p.enviar_al_conectar = enviar;
-        let modo = Some(p.modo).filter(|m| *m != ModoPermisos::BypassPermissions);
-        g.modo_permisos = modo.map(|m| m.como_str().to_owned());
         self.lanzar(g, cx);
     }
 
@@ -483,6 +515,49 @@ fn modificado(ruta: &Path) -> Option<u64> {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn el_modo_de_v1_se_recupera_una_sola_vez() {
+        let dir = std::env::temp_dir().join(format!("deck-permisos-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let v1 = dir.join("v1");
+        std::fs::create_dir_all(&v1).unwrap();
+        let viejo = json!({ "tabs": [{ "id": "a", "cwd": "C:\\Demo", "mode": "chat",
+            "permissionMode": "bypassPermissions" }] })
+        .to_string();
+        std::fs::write(v1.join("deck-state.json"), &viejo).unwrap();
+        let g = Gestor::nuevo(
+            Store::en(dir.join("rs")).unwrap(),
+            std::sync::Arc::new(|_| {}),
+            async_channel::unbounded().0,
+        )
+        .unwrap()
+        .0;
+        g.modificar(|e| {
+            for id in ["v1-a", "p1"] {
+                e.pestanas.push(PestanaGuardada {
+                    id: id.into(),
+                    ..Default::default()
+                });
+            }
+        })
+        .unwrap();
+        corregir_desde(Some(v1.clone()), &g);
+        let modos = |g: &Gestor| -> Vec<Option<String>> {
+            let e = g.estado();
+            e.pestanas.into_iter().map(|p| p.modo_permisos).collect()
+        };
+        assert_eq!(modos(&g), [Some("bypassPermissions".into()), None]);
+
+        g.modificar(|e| e.pestanas[0].modo_permisos = None).unwrap();
+        corregir_desde(Some(v1.clone()), &g);
+        assert_eq!(modos(&g), [None, None]);
+        assert_eq!(
+            std::fs::read_to_string(v1.join("deck-state.json")).unwrap(),
+            viejo
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn solo_avisa_de_lo_que_escribio_otra_app() {

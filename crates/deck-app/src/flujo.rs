@@ -9,6 +9,7 @@ use gpui::{prelude::*, *};
 
 use crate::app::{Deck, Pestana, Seleccion, Visor, ahora_ms};
 use crate::componentes::*;
+use crate::preferencias::{ZOOM_MAX, ZOOM_MIN};
 use crate::presentacion::{self as pr, Tipo};
 use crate::tema::{Estado, Tema, fuente};
 
@@ -511,8 +512,10 @@ impl Deck {
                 .child(texto)
                 .on_click(cx.listener(move |d, _, _, cx| {
                     if let Some(p) = d.actual_mut() {
-                        p.zoom = ((p.zoom + delta) * 10.).round().clamp(5., 15.) / 10.;
+                        let z = ((p.zoom + delta) * 10.).round() / 10.;
+                        p.zoom = z.clamp(ZOOM_MIN, ZOOM_MAX);
                     }
+                    d.guardar_disposicion(cx);
                     cx.notify();
                 }))
         };

@@ -105,8 +105,13 @@ impl Deck {
         if !cx.reduce_motion() {
             self.desplazos.recolocar(&antes, &ahora);
         }
-        self.persistir(|e| ordenar(e, &ahora));
+        self.guardar_orden();
         cx.notify();
+    }
+
+    pub fn guardar_orden(&mut self) {
+        let ids: Vec<String> = self.pestanas.iter().map(|p| p.id.clone()).collect();
+        self.persistir(|e| ordenar(e, &ids));
     }
 
     pub fn mover_activa(&mut self, n: i32, cx: &mut Context<Self>) {

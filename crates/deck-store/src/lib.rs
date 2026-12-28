@@ -43,6 +43,8 @@ pub struct PestanaGuardada {
     /// `default`, `acceptEdits`, `plan`…; texto para no atar el formato a una
     /// versión del protocolo.
     pub modo_permisos: Option<String>,
+    /// El usuario ya aceptó una vez trabajar sin permisos en esta pestaña.
+    pub auto_total_confirmado: bool,
     pub creada_ms: u64,
 }
 
@@ -58,6 +60,7 @@ impl Default for PestanaGuardada {
             modelo: None,
             modelo_respaldo: None,
             modo_permisos: None,
+            auto_total_confirmado: false,
             creada_ms: 0,
         }
     }

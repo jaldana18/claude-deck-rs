@@ -176,6 +176,10 @@ impl Deck {
                                     .tooltip(pista_de("Cambia el orden de las tarjetas"))
                                     .on_click(cx.listener(|d, _, _, cx| {
                                         d.centro_por_proyecto = !d.centro_por_proyecto;
+                                        d.ajustar(
+                                            crate::preferencias::CENTRO_POR_PROYECTO,
+                                            d.centro_por_proyecto.into(),
+                                        );
                                         cx.notify();
                                     })),
                             )

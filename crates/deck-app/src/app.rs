@@ -29,6 +29,7 @@ use crate::importar::{self, PorConfirmar};
 use crate::markdown;
 use crate::orden_pestanas::Desplazos;
 use crate::pestanas;
+use crate::preferencias::{self, Disposicion, Preferencias};
 use crate::presentacion::{self as pr, Fila, Linea, Tipo, Vista as Vistazo};
 use crate::ramas::{self, Repositorio};
 use crate::rastreo::Rastreo;
@@ -40,7 +41,7 @@ use crate::terminal::VistaTerminal;
 
 pub const CHAT_MIN: f32 = 420.;
 pub const CHAT_MAX: f32 = 900.;
-const CHAT_DEFECTO: f32 = 620.;
+pub const CHAT_DEFECTO: f32 = 620.;
 /// Umbral con el que se enciende compactar solo.
 pub const AUTOCOMPACTAR: f64 = 0.85;
 
@@ -54,7 +55,7 @@ pub enum Vista {
 }
 
 impl Vista {
-    fn clave(self) -> &'static str {
+    pub fn clave(self) -> &'static str {
         match self {
             Vista::Flujo => "flujo",
             Vista::Global => "global",
@@ -63,7 +64,7 @@ impl Vista {
         }
     }
 
-    fn desde(s: Option<&str>) -> Vista {
+    pub fn desde(s: Option<&str>) -> Vista {
         match s {
             Some("global") => Vista::Global,
             Some("detalle") => Vista::Detalle,
@@ -222,6 +223,8 @@ pub struct Pestana {
     /// Al terminar el proceso se vuelve a lanzar.
     pub reabrir: bool,
     pub modo: ModoPermisos,
+    /// Ya aceptó Auto total en esta pestaña: no se vuelve a preguntar.
+    pub auto_total_confirmado: bool,
     pub error: Option<String>,
     /// El proceso de `claude` ya no está: hay que retomar para escribir.
     pub parada: bool,
@@ -242,6 +245,8 @@ pub struct Pestana {
     /// Solo en las pestañas de terminal: la TUI de `claude`.
     pub tui: Option<Tui>,
     pub consolas: Vec<Entity<VistaTerminal>>,
+    /// Ya se abrieron las guardadas: desde aquí manda `consolas`.
+    pub consolas_leidas: bool,
     pub consola: usize,
     /// Lo que hay que buscar en cuanto se pinte la conversación.
     pub buscar_al_conectar: Option<String>,
@@ -287,12 +292,7 @@ pub struct Pestana {
 }
 
 impl Pestana {
-    fn nueva(
-        g: &PestanaGuardada,
-        vista: Vista,
-        solo_chat: bool,
-        cx: &mut Context<Deck>,
-    ) -> Pestana {
+    fn nueva(g: &PestanaGuardada, disposicion: Disposicion, cx: &mut Context<Deck>) -> Pestana {
         let campo = cx.new(|cx| Campo::nuevo("Pide algo o corrige el rumbo", cx));
         let id = g.id.clone();
         cx.subscribe(&campo, move |d: &mut Deck, _, e, cx| match e {
@@ -326,6 +326,8 @@ impl Pestana {
             respaldo: g.modelo_respaldo.clone(),
             respaldo_lanzado: None,
             reabrir: false,
+            auto_total_confirmado: g.auto_total_confirmado
+                || g.modo_permisos.as_deref() == Some(ModoPermisos::BypassPermissions.como_str()),
             modo: g
                 .modo_permisos
                 .clone()
@@ -346,6 +348,7 @@ impl Pestana {
             busqueda: None,
             tui: None,
             consolas: Vec::new(),
+            consolas_leidas: false,
             consola: 0,
             buscar_al_conectar: None,
             dormida: false,
@@ -363,14 +366,14 @@ impl Pestana {
             cambios_abiertos: HashSet::new(),
             vistazos: HashMap::new(),
             razonamientos: HashSet::new(),
-            vista,
-            solo_chat,
+            vista: disposicion.vista,
+            solo_chat: disposicion.solo_chat,
             agente_abierto: None,
             agente_detalle: PRINCIPAL.into(),
             seleccion: None,
             visor: None,
             plegado: HashMap::new(),
-            zoom: 1.,
+            zoom: disposicion.zoom,
             todos: false,
             ver_antiguos: false,
             filtro: None,
@@ -382,7 +385,22 @@ impl Pestana {
     pub fn dormida(g: &PestanaGuardada, solo_chat: bool, cx: &mut Context<Deck>) -> Pestana {
         Pestana {
             dormida: true,
-            ..Pestana::nueva(g, Vista::Flujo, solo_chat, cx)
+            ..Pestana::nueva(
+                g,
+                Disposicion {
+                    solo_chat,
+                    ..Default::default()
+                },
+                cx,
+            )
+        }
+    }
+
+    pub fn disposicion(&self) -> Disposicion {
+        Disposicion {
+            vista: self.vista,
+            solo_chat: self.solo_chat,
+            zoom: self.zoom,
         }
     }
 
@@ -461,8 +479,7 @@ impl Pestana {
 
     /// Muestra la conversación guardada mientras no hay proceso.
     pub fn mostrar_guardada(&mut self, s: Sesion) {
-        // Un transcript puede venir de una sesión sin permisos, y retomarla
-        // así exige que el usuario lo pida.
+        // El modo es el que se eligió en la pestaña, no el de aquel transcript.
         let modo = self.modo;
         self.conectar(s);
         self.modo = modo;
@@ -623,9 +640,10 @@ fn manija(window: &Window) -> isize {
 
 /// Lee los ajustes antes de abrir la ventana, para no parpadear de tema.
 pub fn tema_de(ajustes: &Value) -> Tema {
-    match ajustes.get("tema").and_then(Value::as_str) {
-        Some("oscuro") => Tema::oscuro(),
-        _ => Tema::claro(),
+    if Preferencias::leer(ajustes).oscuro {
+        Tema::oscuro()
+    } else {
+        Tema::claro()
     }
 }
 
@@ -657,8 +675,10 @@ impl Deck {
         let importado = primera_vez
             .then(|| importar::al_estrenar(&gestor, &almacen))
             .flatten();
+        importar::corregir_permisos(&gestor);
         let estado = gestor.estado();
         let ajustes = &estado.ajustes;
+        let prefs = Preferencias::leer(ajustes);
         let buscador = cx.new(|cx| Campo::de_una_linea("Buscar", cx));
         buscador.update(cx, |c, _| c.con_lista(true));
         cx.subscribe_in(&buscador, window, |d, _, e, window, cx| match e {
@@ -674,14 +694,10 @@ impl Deck {
         let mut d = Deck {
             pestanas: Vec::new(),
             activa: 0,
-            ancho_chat: ajustes
-                .get("ancho_chat")
-                .and_then(Value::as_f64)
-                .map_or(CHAT_DEFECTO, |v| v as f32)
-                .clamp(CHAT_MIN, CHAT_MAX),
+            ancho_chat: prefs.ancho_chat,
             arrastrando: false,
             panel: None,
-            consola_alta: false,
+            consola_alta: prefs.consola_alta,
             repositorio: None,
             leyendo_ramas: false,
             config: Configuracion::default(),
@@ -694,13 +710,10 @@ impl Deck {
             hooks: None,
             almacen,
             centro: false,
-            centro_por_proyecto: false,
+            centro_por_proyecto: prefs.centro_por_proyecto,
             registro: VecDeque::new(),
             menu: None,
-            ultimas: match ajustes.get("ultimas").and_then(Value::as_u64) {
-                Some(n @ (3 | 5 | 8)) => n as usize,
-                _ => 5,
-            },
+            ultimas: prefs.ultimas,
             aviso: apartado.map(|r| {
                 format!(
                     "El estado guardado estaba dañado; la copia quedó en {}",
@@ -724,14 +737,11 @@ impl Deck {
             desplazos: Desplazos::default(),
             arrastrada: None,
             primera: Default::default(),
-            horas_antiguos: crate::antiguos::umbral_guardado(ajustes),
+            horas_antiguos: prefs.horas_antiguos,
             indicador: Default::default(),
             cerradas: Vec::new(),
             renombrando: None,
-            solo_chat_nuevas: ajustes
-                .get("solo_chat")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            solo_chat_nuevas: prefs.solo_chat_nuevas,
             relanzar: None,
             por_confirmar: None,
             actualizacion: Actualizacion::default(),
@@ -748,15 +758,9 @@ impl Deck {
             if w.is_some() && w.map(|w| &w.nombre) == estado.workspace_activo.as_ref() {
                 d.activa = d.pestanas.len();
             }
-            let vista = Vista::desde(
-                w.and_then(|w| w.disposicion.get("vista"))
-                    .and_then(Value::as_str),
-            );
-            let solo_chat = w
-                .and_then(|w| w.disposicion.get("solo_chat"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let mut p = Pestana::nueva(p, vista, solo_chat, cx);
+            let disposicion =
+                w.map_or_else(Disposicion::default, |w| Disposicion::leer(&w.disposicion));
+            let mut p = Pestana::nueva(p, disposicion, cx);
             p.dormida = true;
             d.pestanas.push(p);
         }
@@ -769,7 +773,7 @@ impl Deck {
         d.latir(cx);
         d.vigilar_versiones(cx);
         bandeja::vestir(d.hwnd);
-        bandeja::activar(ajustes.get("bandeja").and_then(Value::as_bool) == Some(true));
+        bandeja::activar(prefs.bandeja);
         d.resumir_en_bandeja();
         cx.observe_window_activation(window, |d, window, cx| {
             d.ventana_activa = window.is_window_active();
@@ -955,6 +959,27 @@ impl Deck {
         cx.notify();
     }
 
+    /// Lo que se eligió mientras el proceso arrancaba, que salió con lo de antes.
+    fn poner_al_dia(
+        &self,
+        id: &str,
+        s: Option<&Sesion>,
+        modelo: Option<String>,
+        modo: Option<String>,
+    ) {
+        let (Some(s), Some(p)) = (s, self.pestanas.iter().find(|p| p.id == id)) else {
+            return;
+        };
+        if p.modelo != modelo {
+            s.enviar(Comando::CambiarModelo {
+                modelo: p.modelo.clone(),
+            });
+        }
+        if modo.as_deref().unwrap_or("default") != p.modo.como_str() {
+            s.enviar(Comando::CambiarModo { modo: p.modo });
+        }
+    }
+
     pub fn buscar_lo_pendiente(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(q) = self
             .pestana_de(id)
@@ -1120,9 +1145,13 @@ impl Deck {
             creada_ms: ms,
             ..g
         };
-        let solo_chat = self.solo_chat_nuevas;
-        self.pestanas
-            .push(Pestana::nueva(&g, Vista::Flujo, solo_chat, cx));
+        let disposicion = Disposicion {
+            solo_chat: self.solo_chat_nuevas,
+            ..Default::default()
+        };
+        let mut guardada = Value::Null;
+        disposicion.escribir(&mut guardada, Some(Vec::new()));
+        self.pestanas.push(Pestana::nueva(&g, disposicion, cx));
         self.activa = self.pestanas.len() - 1;
         self.centro = false;
         let id = g.id.clone();
@@ -1133,7 +1162,7 @@ impl Deck {
                 nombre: nombre.clone(),
                 cwd,
                 pestanas: vec![id],
-                disposicion: json!({ "vista": Vista::Flujo.clave(), "solo_chat": solo_chat }),
+                disposicion: guardada,
             });
             e.workspace_activo = Some(nombre);
         });
@@ -1145,6 +1174,7 @@ impl Deck {
             return self.abrir_tui(&g, cx);
         }
         let id = g.id.clone();
+        let (modelo, modo) = (g.modelo.clone(), g.modo_permisos.clone());
         let gestor = self.gestor.clone();
         let tarea = cx
             .background_executor()
@@ -1157,6 +1187,7 @@ impl Deck {
                     let _ = d.gestor.cerrar(&id);
                     return;
                 }
+                d.poner_al_dia(&id, r.as_ref().ok(), modelo, modo);
                 d.conectar(&id, r, cx)
             })
             .ok();
@@ -1440,14 +1471,18 @@ impl Deck {
 
     pub fn elegir_modo(&mut self, modo: ModoPermisos, cx: &mut Context<Self>) {
         self.menu = None;
-        if self.actual().is_some_and(|p| p.dormida) && modo == ModoPermisos::BypassPermissions {
-            self.aviso = Some("Abre la sesión antes de quitarle los permisos".into());
-            return cx.notify();
-        }
         self.comando(Comando::CambiarModo { modo });
-        if let Some(p) = self.actual_mut() {
-            p.modo = modo;
-        }
+        let Some(p) = self.actual_mut() else { return };
+        p.modo = modo;
+        p.auto_total_confirmado |= modo == ModoPermisos::BypassPermissions;
+        let (id, confirmado) = (p.id.clone(), p.auto_total_confirmado);
+        // Sin proceso no habrá quien confirme el cambio y lo guarde.
+        self.persistir(|e| {
+            if let Some(p) = e.pestana_mut(&id) {
+                p.modo_permisos = Some(modo.como_str().to_owned());
+                p.auto_total_confirmado = confirmado;
+            }
+        });
         cx.notify();
     }
 
@@ -1473,16 +1508,21 @@ impl Deck {
     }
 
     pub fn guardar_disposicion(&mut self, cx: &App) {
-        let Some(p) = self.actual() else { return };
+        self.guardar_disposicion_de(self.activa, cx);
+    }
+
+    pub fn guardar_disposicion_de(&mut self, i: usize, cx: &App) {
+        let Some(p) = self.pestanas.get(i) else {
+            return;
+        };
         let id = p.id.clone();
-        let d = json!({
-            "vista": p.vista.clave(),
-            "solo_chat": p.solo_chat,
-            "consolas": p.consolas.iter().map(|c| c.read(cx).id.clone()).collect::<Vec<_>>(),
-        });
+        let d = p.disposicion();
+        let consolas = p
+            .consolas_leidas
+            .then(|| p.consolas.iter().map(|c| c.read(cx).id.clone()).collect());
         self.persistir(|e| {
             if let Some(w) = e.workspaces.iter_mut().find(|w| w.pestanas.contains(&id)) {
-                w.disposicion = d;
+                d.escribir(&mut w.disposicion, consolas);
             }
         });
     }
@@ -1505,7 +1545,7 @@ impl Deck {
 
     pub fn alternar_solo_chat_nuevas(&mut self, cx: &mut Context<Self>) {
         self.solo_chat_nuevas = !self.solo_chat_nuevas;
-        self.ajustar("solo_chat", json!(self.solo_chat_nuevas));
+        self.ajustar(preferencias::SOLO_CHAT, json!(self.solo_chat_nuevas));
         cx.notify();
     }
 
@@ -1622,7 +1662,7 @@ impl Deck {
 
     pub fn elegir_ultimas(&mut self, n: usize, cx: &mut Context<Self>) {
         self.ultimas = n;
-        self.ajustar("ultimas", json!(n));
+        self.ajustar(preferencias::ULTIMAS, json!(n));
         cx.notify();
     }
 
@@ -1633,14 +1673,17 @@ impl Deck {
             Tema::oscuro()
         };
         cx.set_global(t);
-        self.ajustar("tema", json!(if t.es_oscuro { "oscuro" } else { "claro" }));
+        self.ajustar(
+            preferencias::TEMA,
+            json!(if t.es_oscuro { "oscuro" } else { "claro" }),
+        );
         cx.refresh_windows();
     }
 
     pub fn soltar_divisor(&mut self, cx: &mut Context<Self>) {
         if self.arrastrando {
             self.arrastrando = false;
-            self.ajustar("ancho_chat", json!(self.ancho_chat));
+            self.ajustar(preferencias::ANCHO_CHAT, json!(self.ancho_chat));
             cx.notify();
         }
     }

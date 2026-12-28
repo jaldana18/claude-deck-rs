@@ -205,6 +205,7 @@ impl Deck {
             return cx.notify();
         }
         let id = p.id.clone();
+        let disposicion = p.disposicion();
         let Some(mut g) = self
             .gestor
             .estado()
@@ -224,16 +225,15 @@ impl Deck {
         };
         self.abrir_guardada(g, cx);
         // Sigue en el mismo sitio de la barra, también al reiniciar.
-        if let Some(p) = self.pestanas.pop() {
+        if let Some(mut p) = self.pestanas.pop() {
+            p.vista = disposicion.vista;
+            p.solo_chat = disposicion.solo_chat;
+            p.zoom = disposicion.zoom;
             self.pestanas.insert(i, p);
         }
         self.activa = i;
-        self.persistir(|e| {
-            if let Some(g) = e.pestanas.pop() {
-                let i = i.min(e.pestanas.len());
-                e.pestanas.insert(i, g);
-            }
-        });
+        self.guardar_orden();
+        self.guardar_disposicion(cx);
         self.enfocar(window, cx);
     }
 
@@ -295,6 +295,9 @@ impl Deck {
             .iter()
             .filter_map(|v| v.as_str().map(str::to_owned))
             .collect();
+        if let Some(p) = self.actual_mut() {
+            p.consolas_leidas = true;
+        }
         if guardadas.is_empty() {
             return self.nueva_consola(cx);
         }
@@ -304,6 +307,9 @@ impl Deck {
     }
 
     pub fn nueva_consola(&mut self, cx: &mut Context<Self>) {
+        if self.actual().is_some_and(|p| !p.consolas_leidas) {
+            return self.asegurar_consola(cx);
+        }
         let Some(p) = self.actual().filter(|p| p.consolas.len() < CONSOLAS_MAX) else {
             return;
         };
@@ -499,6 +505,7 @@ impl Deck {
                             )
                             .on_click(cx.listener(|d, _, _, cx| {
                                 d.consola_alta = !d.consola_alta;
+                                d.ajustar(crate::preferencias::CONSOLA_ALTA, d.consola_alta.into());
                                 cx.notify();
                             })),
                         )

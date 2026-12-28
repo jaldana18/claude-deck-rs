@@ -777,6 +777,7 @@ impl Deck {
                     .child(
                         div()
                             .relative()
+                            .min_w_0()
                             .child(
                                 desplegable("modelo", modelo, false, t).on_click(cx.listener(
                                     |d, _, _, cx| {
@@ -792,6 +793,7 @@ impl Deck {
                     .child(
                         div()
                             .relative()
+                            .min_w_0()
                             .child(
                                 desplegable(
                                     "respaldo",
@@ -820,6 +822,7 @@ impl Deck {
                     .child(
                         div()
                             .relative()
+                            .flex_none()
                             .child(
                                 desplegable("modo", nombre_modo(p.modo).into(), auto_total, t)
                                     .on_click(cx.listener(|d, _, _, cx| {
@@ -1009,7 +1012,8 @@ impl Deck {
                 let m = *m;
                 opcion(("op-modo", i), nombre, desc, m == p.modo, t).on_click(cx.listener(
                     move |d, _, _, cx| {
-                        if m == ModoPermisos::BypassPermissions {
+                        let nueva = d.actual().is_some_and(|p| !p.auto_total_confirmado);
+                        if m == ModoPermisos::BypassPermissions && nueva {
                             d.menu = Some(Menu::ConfirmarAutoTotal);
                             cx.notify();
                         } else {
@@ -1040,7 +1044,7 @@ impl Deck {
                     )
                     .child(div().text_color(t.texto_2).child(
                         "Claude ejecutará comandos y editará archivos sin pedirte permiso. \
-                         Al reiniciar la aplicación, la pestaña vuelve a preguntar.",
+                         La pestaña seguirá así también al reiniciar la aplicación.",
                     ))
                     .child(
                         div()
@@ -1144,8 +1148,8 @@ fn desplegable(id: &'static str, texto: String, aviso: bool, t: &Tema) -> Statef
                 .text_color(t.espera)
         })
         .hover(move |s| s.bg(hover))
-        .child(texto)
-        .child(icono("ui/abajo.svg", 10., t.texto_2))
+        .child(div().min_w_0().truncate().child(texto))
+        .child(icono("ui/abajo.svg", 10., t.texto_2).flex_none())
 }
 
 fn marco_menu(id: &'static str, t: &Tema) -> Stateful<Div> {

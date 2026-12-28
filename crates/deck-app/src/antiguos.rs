@@ -15,7 +15,7 @@ use crate::tema::{Tema, radio};
 /// Horas que se pueden elegir; 0 es no ocultar ninguno.
 const UMBRALES: [u64; 5] = [1, 2, 3, 6, 0];
 const POR_DEFECTO: u64 = 2;
-const AJUSTE: &str = "ocultar_agentes_h";
+pub const AJUSTE: &str = "ocultar_agentes_h";
 
 pub fn umbral_guardado(ajustes: &Value) -> u64 {
     ajustes

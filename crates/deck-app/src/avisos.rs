@@ -173,7 +173,7 @@ impl Deck {
     pub fn alternar_bandeja(&mut self, cx: &mut Context<Self>) {
         let si = !bandeja::activa();
         bandeja::activar(si);
-        self.ajustar("bandeja", si.into());
+        self.ajustar(crate::preferencias::BANDEJA, si.into());
         cx.notify();
     }
 
