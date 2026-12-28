@@ -117,7 +117,8 @@ impl Gestor {
             .unwrap()
             .insert(pestana.id.clone(), sesion.clone());
         self.modificar(|e| match e.pestana_mut(&pestana.id) {
-            Some(p) => *p = conservar_titulo(p, pestana),
+            // Lo demás pudo cambiar desde que se copió: manda lo guardado.
+            Some(p) => p.claude_session_id = pestana.claude_session_id,
             None => e.pestanas.push(pestana),
         })?;
         Ok(sesion)
@@ -232,13 +233,11 @@ impl Gestor {
         }
     }
 
-    /// Guarda el modo vigente para retomar la pestaña con él. `bypass` no: una
-    /// sesión sin permisos no debe revivir sola en el próximo arranque.
+    /// Guarda el modo vigente, sea cual sea, para retomar la pestaña con él.
     fn anotar_modo(&self, pestana: &str) {
         let modo = self
             .sesion(pestana)
-            .and_then(|s| s.actividad().salud.modo_permisos)
-            .filter(|m| *m != ModoPermisos::BypassPermissions);
+            .and_then(|s| s.actividad().salud.modo_permisos);
         let Some(modo) = modo.map(ModoPermisos::como_str) else {
             return;
         };
@@ -288,20 +287,6 @@ impl Gestor {
                 mensaje: e.to_string(),
             });
         }
-    }
-}
-
-/// Quien abre una pestaña puede traer una copia anterior al cambio de nombre:
-/// el título que puso el usuario se conserva.
-fn conservar_titulo(guardada: &PestanaGuardada, entrante: PestanaGuardada) -> PestanaGuardada {
-    if guardada.titulo_manual && !entrante.titulo_manual {
-        PestanaGuardada {
-            titulo: guardada.titulo.clone(),
-            titulo_manual: true,
-            ..entrante
-        }
-    } else {
-        entrante
     }
 }
 
@@ -372,16 +357,6 @@ mod tests {
         g.titulo_automatico("t1", "Otro").unwrap();
         assert_eq!(g.estado().pestanas[0].titulo, "El mío");
 
-        // Retomar con una copia vieja de la pestaña tampoco lo pisa.
-        let vieja = PestanaGuardada {
-            titulo: "Viejo".into(),
-            modelo: Some("haiku".into()),
-            ..Default::default()
-        };
-        let p = conservar_titulo(&g.estado().pestanas[0], vieja);
-        assert_eq!((p.titulo.as_str(), p.titulo_manual), ("El mío", true));
-        assert_eq!(p.modelo.as_deref(), Some("haiku"));
-
         assert_eq!(g.pestana_de_sesion("s1").as_deref(), Some("t1"));
         assert_eq!(g.pestana_de_sesion("s2"), None);
         let mut lista = vec![SesionEnDisco {
@@ -426,6 +401,15 @@ mod tests {
         assert_eq!(o.modelo_respaldo.as_deref(), Some("sonnet"));
         assert_eq!(o.modo_permisos, ModoPermisos::AcceptEdits);
         assert_eq!(o.fuentes_config, FuentesConfig::SoloProyecto);
+
+        let auto = PestanaGuardada {
+            modo_permisos: Some("bypassPermissions".into()),
+            ..p.clone()
+        };
+        assert_eq!(
+            opciones_para(&auto, &prefs).modo_permisos,
+            ModoPermisos::BypassPermissions
+        );
 
         // El modelo de la pestaña manda sobre el del proyecto; un modo
         // desconocido cae en `default`.

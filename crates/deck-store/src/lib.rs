@@ -2,6 +2,8 @@
 //!
 //! El directorio es distinto del de la app Electron para que las dos convivan.
 
+pub mod v1;
+
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,6 +21,8 @@ pub enum ModoPestana {
     Agentes,
     /// La TUI de `claude` en un ConPTY.
     Terminal,
+    /// Solo PowerShell, sin Claude: las pestañas de otros CLI de v1.
+    Consola,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,6 +43,8 @@ pub struct PestanaGuardada {
     /// `default`, `acceptEdits`, `plan`…; texto para no atar el formato a una
     /// versión del protocolo.
     pub modo_permisos: Option<String>,
+    /// El usuario ya aceptó una vez trabajar sin permisos en esta pestaña.
+    pub auto_total_confirmado: bool,
     pub creada_ms: u64,
 }
 
@@ -54,6 +60,7 @@ impl Default for PestanaGuardada {
             modelo: None,
             modelo_respaldo: None,
             modo_permisos: None,
+            auto_total_confirmado: false,
             creada_ms: 0,
         }
     }
@@ -181,6 +188,11 @@ impl Store {
 
     fn ruta(&self) -> PathBuf {
         self.dir.join(ARCHIVO)
+    }
+
+    /// Falso solo en el primer arranque.
+    pub fn existe(&self) -> bool {
+        self.ruta().exists()
     }
 
     /// Un archivo ilegible no impide arrancar: se aparta con otro nombre (para

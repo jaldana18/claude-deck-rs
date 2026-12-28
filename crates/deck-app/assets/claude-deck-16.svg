@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- El mismo dibujo para 16 y 24 px, alineado a la rejilla de 16 y sin curvas. -->
+  <rect width="16" height="16" rx="3.500" fill="#9c4212"/>
+  <path d="M5 8H12M8.500 3.500V12.500M8.500 3.500H12M8.500 12.500H12" fill="none" stroke="#f3e3d4" stroke-width="1"/>
+  <circle cx="4.500" cy="8" r="2.500" fill="#fffefc"/>
+  <g fill="#fffefc">
+    <rect x="11" y="2" width="3" height="3" rx="1"/>
+    <rect x="11" y="6.500" width="3" height="3" rx="1"/>
+    <rect x="11" y="11" width="3" height="3" rx="1"/>
+  </g>
+</svg>
