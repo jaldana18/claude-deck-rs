@@ -5,9 +5,12 @@ use std::ops::Range;
 use gpui::{prelude::*, *};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
+use crate::abrir::Como;
+use crate::app::Deck;
 use crate::componentes::{boton_copiar, copiar, pista_de, se_copio};
 use crate::presentacion::limpiar;
 use crate::resaltado;
+use crate::rutas::{Buscador, Referencia};
 use crate::tema::{Tema, codigo, fuente, texto};
 
 #[derive(Default, Clone, Debug, PartialEq)]
@@ -23,6 +26,7 @@ enum Marca {
     Tachado,
     Codigo,
     Enlace(String),
+    Ruta(Referencia),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -165,12 +169,52 @@ pub fn interpretar(md: &str) -> Vec<Bloque> {
     r
 }
 
+/// Marca las rutas de archivos que existen. Los bloques de código no se miran.
+pub fn enlazar(bloques: &mut [Bloque], b: &Buscador) {
+    for bloque in bloques {
+        match bloque {
+            Bloque::Parrafo { rico, .. } => rico.enlazar(b),
+            Bloque::Tabla(filas) => filas.iter_mut().flatten().for_each(|r| r.enlazar(b)),
+            _ => {}
+        }
+    }
+}
+
 enum Destino {
+    Archivo(Referencia),
     Web(String),
     Copia(String),
 }
 
 impl Rico {
+    fn enlazar(&mut self, b: &Buscador) {
+        let mut nuevas = Vec::new();
+        let mut ocupados: Vec<Range<usize>> = Vec::new();
+        for (r, m) in &self.marcas {
+            let ruta = match m {
+                Marca::Codigo => b.entera(&self.texto[r.clone()]),
+                Marca::Enlace(u) => b.enlace(u),
+                _ => continue,
+            };
+            ocupados.push(r.clone());
+            nuevas.extend(ruta.map(|x| (r.clone(), Marca::Ruta(x))));
+        }
+        ocupados.sort_by_key(|r| r.start);
+        let fin = self.texto.len();
+        let mut desde = 0;
+        for o in ocupados.into_iter().chain(std::iter::once(fin..fin)) {
+            if o.start > desde {
+                nuevas.extend(
+                    b.en_texto(&self.texto[desde..o.start])
+                        .into_iter()
+                        .map(|(r, x)| (r.start + desde..r.end + desde, Marca::Ruta(x))),
+                );
+            }
+            desde = desde.max(o.end);
+        }
+        self.marcas.extend(nuevas);
+    }
+
     /// Las marcas anidadas se aplanan en tramos sin solape, que es lo que pide
     /// `StyledText`.
     fn tramos(&self, t: &Tema) -> Vec<(Range<usize>, HighlightStyle)> {
@@ -203,7 +247,7 @@ impl Rico {
                             })
                         }
                         Marca::Codigo => h.background_color = Some(t.hundido.into()),
-                        Marca::Enlace(_) => {
+                        Marca::Enlace(_) | Marca::Ruta(_) => {
                             h.color = Some(t.acento.into());
                             h.underline = Some(UnderlineStyle {
                                 thickness: px(1.),
@@ -218,7 +262,7 @@ impl Rico {
     }
 
     /// Los enlaces se abren y el código en línea se copia.
-    fn pintar(&self, id: SharedString, t: &Tema, cx: &App) -> AnyElement {
+    fn pintar(&self, id: SharedString, deck: &WeakEntity<Deck>, t: &Tema, cx: &App) -> AnyElement {
         let texto = StyledText::new(self.texto.clone())
             .with_highlights(self.tramos(t))
             .with_font_family_overrides(
@@ -227,11 +271,25 @@ impl Rico {
                     .filter(|(r, m)| *m == Marca::Codigo && !r.is_empty())
                     .map(|(r, _)| (r.clone(), fuente::CODIGO.into())),
             );
+        let rutas: Vec<(Range<usize>, Referencia)> = self
+            .marcas
+            .iter()
+            .filter_map(|(r, m)| match m {
+                Marca::Ruta(x) if !r.is_empty() => Some((r.clone(), x.clone())),
+                _ => None,
+            })
+            .collect();
+        let es_ruta = |r: &Range<usize>| {
+            rutas
+                .iter()
+                .any(|(x, _)| x.start < r.end && r.start < x.end)
+        };
         let (rangos, destinos): (Vec<_>, Vec<_>) = self
             .marcas
             .iter()
-            .filter(|(r, _)| !r.is_empty())
+            .filter(|(r, m)| !r.is_empty() && (matches!(m, Marca::Ruta(_)) || !es_ruta(r)))
             .filter_map(|(r, m)| match m {
+                Marca::Ruta(x) => Some((r.clone(), Destino::Archivo(x.clone()))),
                 Marca::Enlace(u) if u.starts_with("https://") || u.starts_with("http://") => {
                     Some((r.clone(), Destino::Web(u.clone())))
                 }
@@ -249,16 +307,41 @@ impl Rico {
             .cloned()
             .zip(destinos.iter().map(|d| -> SharedString {
                 match d {
+                    Destino::Archivo(x) => format!("Clic para abrir {}", x.ruta.display()).into(),
                     Destino::Web(u) => u.clone().into(),
                     Destino::Copia(_) => "Clic para copiar".into(),
                 }
             }))
             .collect();
+        let trazado = texto.layout().clone();
+        let (al_abrir, al_menu) = (deck.clone(), deck.clone());
         div()
             .relative()
+            // En la captura: el texto trata cualquier botón como un clic.
+            .when(!rutas.is_empty(), |d| {
+                d.capture_any_mouse_down(move |e, _, cx| {
+                    if e.button != MouseButton::Right {
+                        return;
+                    }
+                    let Ok(i) = trazado.index_for_position(e.position) else {
+                        return;
+                    };
+                    if let Some((_, x)) = rutas.iter().find(|(r, _)| r.contains(&i)) {
+                        cx.stop_propagation();
+                        al_menu
+                            .update(cx, |d, cx| d.menu_de_ruta(x.clone(), e.position, cx))
+                            .ok();
+                    }
+                })
+            })
             .child(
                 InteractiveText::new(ElementId::Name(id), texto)
                     .on_click(rangos, move |i, _, cx| match &destinos[i] {
+                        Destino::Archivo(x) => {
+                            al_abrir
+                                .update(cx, |d, cx| d.abrir_ruta(x.clone(), Como::Abrir, cx))
+                                .ok();
+                        }
                         Destino::Web(u) => cx.open_url(u),
                         Destino::Copia(s) => copiar(clave.clone(), s.clone(), cx),
                     })
@@ -285,7 +368,7 @@ impl Rico {
     }
 }
 
-pub fn pintar(id: &str, bloques: &[Bloque], t: &Tema, cx: &App) -> Div {
+pub fn pintar(id: &str, bloques: &[Bloque], deck: &WeakEntity<Deck>, t: &Tema, cx: &App) -> Div {
     let mut caja = div()
         .flex()
         .flex_col()
@@ -337,7 +420,12 @@ pub fn pintar(id: &str, bloques: &[Bloque], t: &Tema, cx: &App) -> Div {
                         .text_color(t.texto_2)
                         .child(v)
                 }))
-                .child(div().flex_1().min_w_0().child(rico.pintar(id(0), t, cx)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(rico.pintar(id(0), deck, t, cx)),
+                )
                 .into_any_element(),
             Bloque::Codigo {
                 lenguaje,
@@ -420,7 +508,7 @@ pub fn pintar(id: &str, bloques: &[Bloque], t: &Tema, cx: &App) -> Div {
                                     .min_w_0()
                                     .px(px(10.))
                                     .py(px(5.))
-                                    .child(x.pintar(id(f * 100 + c), t, cx))
+                                    .child(x.pintar(id(f * 100 + c), deck, t, cx))
                             })),
                     );
                 }
@@ -452,6 +540,46 @@ mod tests {
                 tramos: Vec::new(),
             }
         );
+    }
+
+    #[test]
+    fn las_rutas_se_marcan_en_texto_codigo_enlaces_y_tablas() {
+        let existe = |r: &std::path::Path| r.ends_with("a.rs");
+        let cwd = std::path::Path::new(r"C:\p");
+        let vistas = |md: &str| -> Vec<(String, Option<u32>)> {
+            let mut b = interpretar(md);
+            enlazar(&mut b, &Buscador::nuevo(cwd, &existe));
+            let ricos: Vec<&Rico> = b
+                .iter()
+                .flat_map(|b| match b {
+                    Bloque::Parrafo { rico, .. } => vec![rico],
+                    Bloque::Tabla(f) => f.iter().flatten().collect(),
+                    _ => Vec::new(),
+                })
+                .collect();
+            for r in &ricos {
+                let t = r.tramos(&Tema::claro());
+                assert!(t.windows(2).all(|w| w[0].0.end <= w[1].0.start));
+            }
+            ricos
+                .iter()
+                .flat_map(|r| r.marcas.iter().map(move |m| (r, m)))
+                .filter_map(|(r, (x, m))| match m {
+                    Marca::Ruta(d) => Some((r.texto[x.clone()].to_owned(), d.linea)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let uno = |s: &str, l| vec![(s.to_owned(), l)];
+        assert_eq!(
+            vistas("Ñandú: mira **src/a.rs:3** ya"),
+            uno("src/a.rs:3", Some(3))
+        );
+        assert_eq!(vistas("mira `src/a.rs:3`, ya"), uno("src/a.rs:3", Some(3)));
+        assert_eq!(vistas("mira [esto](src/a.rs#L3)"), uno("esto", Some(3)));
+        assert_eq!(vistas("|x|y|\n|-|-|\n|`a.rs`|b|"), uno("a.rs", None));
+        assert!(vistas("[a.rs](https://x.y/a.rs) `cat a.rs`").is_empty());
+        assert!(vistas("```\nsrc/a.rs\n```").is_empty());
     }
 
     #[test]

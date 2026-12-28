@@ -8,6 +8,7 @@
 //! cambia el directorio donde se guarda el estado, para probar sin tocar el
 //! del usuario.
 
+mod abrir;
 mod actualizar;
 mod antiguos;
 mod app;
@@ -36,6 +37,7 @@ mod ramas;
 mod rastreo;
 mod recursos;
 mod resaltado;
+mod rutas;
 mod salud;
 mod snippets;
 mod sprint;

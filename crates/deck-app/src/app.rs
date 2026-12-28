@@ -1,10 +1,11 @@
 //! Estado de la ventana: pestañas, vistas y comandos hacia el gestor.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_channel::Receiver;
 use claude_protocol::ModoPermisos;
@@ -18,6 +19,7 @@ use deck_store::{ModoPestana, PestanaGuardada, Store, Workspace};
 use gpui::{prelude::*, *};
 use serde_json::{Value, json};
 
+use crate::abrir::Asociaciones;
 use crate::actualizar::Actualizacion;
 use crate::avisos::Aviso;
 use crate::bandeja::{self, DeBandeja};
@@ -33,6 +35,7 @@ use crate::preferencias::{self, Disposicion, Preferencias};
 use crate::presentacion::{self as pr, Fila, Linea, Tipo, Vista as Vistazo};
 use crate::ramas::{self, Repositorio};
 use crate::rastreo::Rastreo;
+use crate::rutas::{Buscador, Referencia};
 use crate::snippets::{self, Snippet};
 use crate::sprint::Tablero;
 use crate::sucesos::{Clase, Suceso, Vistos};
@@ -82,6 +85,8 @@ pub enum Menu {
     Respaldo,
     /// Menú contextual de una pestaña, donde se hizo clic.
     Pestana(usize, Point<Pixels>),
+    /// La ruta de `ruta_menu`, donde se hizo clic.
+    Ruta(Point<Pixels>),
     /// Desde cuándo se ocultan los agentes terminados.
     Umbral(Point<Pixels>),
     /// Las pestañas que no caben en la barra.
@@ -99,6 +104,7 @@ pub enum Capa {
     Autocompactado,
     Config,
     Snippets,
+    Asociaciones,
     /// La sesión que se va a abrir parece viva en otra app.
     EnUso,
 }
@@ -527,6 +533,8 @@ impl Pestana {
                 }
                 Cambio::Entrada(_) | Cambio::Sesion => lista = true,
                 Cambio::Ocupado if a.ocupado => self.detenida = false,
+                // Lo que se nombró antes de crearse ya puede ser un enlace.
+                Cambio::Ocupado => self.md.clear(),
                 Cambio::Modo => self.modo = a.salud.modo_permisos.unwrap_or(self.modo),
                 _ => {}
             }
@@ -603,6 +611,10 @@ pub struct Deck {
     pub recientes: Vec<String>,
     pub transicion: Option<pestanas::Transicion>,
     pub desplazos: Desplazos,
+    pub asociaciones: Asociaciones,
+    pub ruta_menu: Option<Referencia>,
+    /// Si existen los archivos de las tarjetas, para no preguntarlo en cada cuadro.
+    existen: RefCell<HashMap<PathBuf, (Instant, bool)>>,
     pub arrastrada: Option<String>,
     /// Primera pestaña a la vista cuando no caben todas.
     pub primera: std::cell::Cell<usize>,
@@ -735,6 +747,9 @@ impl Deck {
             recientes: Vec::new(),
             transicion: None,
             desplazos: Desplazos::default(),
+            asociaciones: Asociaciones::leer(ajustes),
+            ruta_menu: None,
+            existen: Default::default(),
             arrastrada: None,
             primera: Default::default(),
             horas_antiguos: prefs.horas_antiguos,
@@ -1008,6 +1023,32 @@ impl Deck {
             _ => self.foco.clone(),
         };
         window.focus(&foco, cx);
+    }
+
+    /// El archivo de una llamada, si sigue ahí.
+    pub fn archivo_de(&self, c: &Tarjeta, cwd: &Path) -> Option<Referencia> {
+        const VALE: Duration = Duration::from_secs(5);
+        let ruta = pr::ruta_de(&c.entrada)?;
+        let existe = |r: &Path| {
+            let mut m = self.existen.borrow_mut();
+            if let Some((cuando, si)) = m.get(r)
+                && cuando.elapsed() < VALE
+            {
+                return *si;
+            }
+            if m.len() > 1000 {
+                m.clear();
+            }
+            let si = r.exists();
+            m.insert(r.to_owned(), (Instant::now(), si));
+            si
+        };
+        let mut r = Buscador::nuevo(cwd, &existe).entera(ruta)?;
+        r.linea = r.linea.or_else(|| {
+            let n = c.entrada.get("offset").and_then(Value::as_u64)?;
+            u32::try_from(n).ok().filter(|n| *n > 0)
+        });
+        Some(r)
     }
 
     pub fn persistir(&mut self, f: impl FnOnce(&mut deck_store::EstadoDeck)) {

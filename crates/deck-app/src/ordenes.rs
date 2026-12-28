@@ -20,6 +20,7 @@ pub enum Orden {
     MoverIzquierda,
     MoverDerecha,
     UmbralAgentes,
+    Asociaciones,
     /// Posición en la barra, desde 0; la 8 es siempre la última.
     Pestana(usize),
     SoloChat,
@@ -269,6 +270,12 @@ pub const TABLA: &[Entrada] = &[
         &[],
     ),
     e(
+        Orden::Asociaciones,
+        VISTAS,
+        "Con qué se abre cada tipo de archivo",
+        &[],
+    ),
+    e(
         Orden::UmbralAgentes,
         VISTAS,
         "Desde cuándo ocultar los agentes terminados",
@@ -460,6 +467,7 @@ impl Deck {
             Orden::UltimaPestana => self.ultima_pestana(window, cx),
             Orden::MoverIzquierda => self.mover_activa(-1, cx),
             Orden::MoverDerecha => self.mover_activa(1, cx),
+            Orden::Asociaciones => self.alternar_capa(Capa::Asociaciones, window, cx),
             Orden::UmbralAgentes => {
                 let v = window.viewport_size();
                 self.menu = Some(crate::app::Menu::Umbral(point(

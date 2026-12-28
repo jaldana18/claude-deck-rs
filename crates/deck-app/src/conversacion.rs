@@ -1,5 +1,6 @@
 //! Filas del chat: mensajes, razonamiento, herramientas y agentes lanzados.
 
+use std::path::Path;
 use std::rc::Rc;
 
 use deck_core::{Actividad, Agente, Entrada, EstadoAgente, PRINCIPAL, Tarjeta};
@@ -11,6 +12,7 @@ use crate::componentes::*;
 use crate::markdown;
 use crate::pestanas::carpeta;
 use crate::presentacion::{self as pr, Fila, Tipo};
+use crate::rutas::Buscador;
 use crate::tema::{Estado, Tema, espacio, fuente, radio, texto};
 
 const SANGRIA: f32 = 32.;
@@ -36,6 +38,7 @@ impl Deck {
     /// Se llama durante el maquetado, ya sin el candado que tomó `render`.
     pub fn fila_chat(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let t = *cx.global::<Tema>();
+        let deck = cx.weak_entity();
         let Some(p) = self.actual_mut() else {
             return div().into_any_element();
         };
@@ -47,7 +50,7 @@ impl Deck {
         // anterior, así que la altura ya medida no caduca.
         let abre = i == 0 || matches!(p.filas.get(i - 1), Some(Fila::Usuario(_)));
         let Some(fila) = p.filas.get(i).cloned() else {
-            return fila_final(p, &a, abre, &t, cx);
+            return fila_final(p, &a, abre, &deck, &t, cx);
         };
         let texto_de = |i: usize| match a.linea.get(i) {
             Some(Entrada::Usuario { texto, .. }) => {
@@ -123,7 +126,12 @@ impl Deck {
             Fila::Texto(n) => {
                 let bloques =
                     p.md.entry(n)
-                        .or_insert_with(|| Rc::new(markdown::interpretar(&texto_de(n))))
+                        .or_insert_with(|| {
+                            let mut b = markdown::interpretar(&texto_de(n));
+                            let existe = |r: &Path| r.exists();
+                            markdown::enlazar(&mut b, &Buscador::nuevo(&p.cwd, &existe));
+                            Rc::new(b)
+                        })
                         .clone();
                 let grupo = SharedString::from(format!("msj-{n}"));
                 let clave = format!("copiar-texto-{n}");
@@ -132,7 +140,13 @@ impl Deck {
                     .relative()
                     .group(grupo.clone())
                     .when(resaltada, |d| d.rounded(radio::CONTROL).bg(t.acento_suave))
-                    .child(markdown::pintar(&format!("md-{n}"), &bloques, &t, cx))
+                    .child(markdown::pintar(
+                        &format!("md-{n}"),
+                        &bloques,
+                        &deck,
+                        &t,
+                        cx,
+                    ))
                     .child(
                         div()
                             .absolute()
@@ -321,13 +335,20 @@ impl Deck {
 }
 
 /// Texto que se está escribiendo o qué hace el principal ahora.
-fn fila_final(p: &Pestana, a: &Actividad, abre: bool, t: &Tema, cx: &App) -> AnyElement {
+fn fila_final(
+    p: &Pestana,
+    a: &Actividad,
+    abre: bool,
+    deck: &WeakEntity<Deck>,
+    t: &Tema,
+    cx: &App,
+) -> AnyElement {
     if !a.ocupado {
         return div().h(px(1.)).into_any_element();
     }
     let hora = abre.then(|| pr::hora(ahora_ms()));
     if let Some(s) = a.en_curso.get(PRINCIPAL).filter(|s| !s.trim().is_empty()) {
-        let md = markdown::pintar("en-curso", &markdown::interpretar(s), t, cx);
+        let md = markdown::pintar("en-curso", &markdown::interpretar(s), deck, t, cx);
         return respuesta(abre, hora, md, t).into_any_element();
     }
     let Some(g) = a.agente(PRINCIPAL) else {

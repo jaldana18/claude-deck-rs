@@ -111,6 +111,7 @@ impl Render for Deck {
             )
             .children(self.menu_pestana(&t, cx))
             .children(self.menu_umbral(&t, cx))
+            .children(self.menu_ruta(&t, cx))
             .children(self.menu_mas_pestanas(self.sitio_pestanas(window).0, &t, cx))
             .children(
                 self.vista_capa(&t, cx)

@@ -72,7 +72,7 @@ impl Deck {
     pub fn capa_con_foco_propio(&self) -> bool {
         matches!(
             self.capa,
-            Some(Capa::Atajos | Capa::Autocompactado | Capa::Config)
+            Some(Capa::Atajos | Capa::Autocompactado | Capa::Config | Capa::Asociaciones)
         )
     }
 
@@ -268,6 +268,7 @@ impl Deck {
             Capa::Autocompactado => self.panel_autocompactado(t, cx)?,
             Capa::Config => self.panel_config(t, cx)?,
             Capa::Snippets => self.panel_snippets(t, cx)?,
+            Capa::Asociaciones => self.panel_asociaciones(t, cx),
             Capa::EnUso => self.panel_en_uso(t, cx)?,
         };
         Some(

@@ -7,14 +7,45 @@ use std::rc::Rc;
 use deck_core::{Actividad, Agente, Entrada, PRINCIPAL, Tarjeta};
 use gpui::{prelude::*, *};
 
+use crate::abrir::Como;
 use crate::app::{Deck, Pestana, ahora_ms};
 use crate::componentes::*;
 use crate::flujo::{nombre_archivo, puede_ver_archivo};
 use crate::presentacion::{self as pr, Tipo};
+use crate::rutas::Referencia;
 use crate::tema::{Estado, Tema, codigo};
 
 /// Líneas de diff antes de «Ver más».
 const DIFF_LINEAS: usize = 14;
+
+fn enlace_archivo(
+    id: String,
+    texto: String,
+    r: Referencia,
+    t: &Tema,
+    cx: &mut Context<Deck>,
+) -> Stateful<Div> {
+    let menu = r.clone();
+    mono(texto)
+        .id(SharedString::from(id))
+        .min_w_0()
+        .truncate()
+        .text_color(t.acento)
+        .cursor_pointer()
+        .hover(|s| s.underline())
+        .tooltip(pista_de(format!("Clic para abrir {}", r.ruta.display())))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |d, e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                d.menu_de_ruta(menu.clone(), e.position, cx)
+            }),
+        )
+        .on_click(cx.listener(move |d, _, _, cx| {
+            cx.stop_propagation();
+            d.abrir_ruta(r.clone(), Como::Abrir, cx)
+        }))
+}
 
 impl Deck {
     pub fn vista_detalle(
@@ -399,13 +430,21 @@ impl Deck {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(nombre),
                         )
-                        .child(
-                            mono(objeto)
+                        .child(match self.archivo_de(c, &p.cwd) {
+                            // El clic en el resto de la fila despliega la tarjeta.
+                            Some(r) => div().flex_1().min_w_0().flex().child(enlace_archivo(
+                                format!("archivo-{}", c.id),
+                                objeto,
+                                r,
+                                t,
+                                cx,
+                            )),
+                            None => mono(objeto)
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
                                 .text_color(t.texto_2),
-                        )
+                        })
                 }
             })
             .when(tipo == Tipo::Bash, |d| {
