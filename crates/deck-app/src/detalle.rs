@@ -14,6 +14,7 @@ use crate::flujo::{nombre_archivo, puede_ver_archivo};
 use crate::presentacion::{self as pr, Tipo};
 use crate::rutas::Referencia;
 use crate::tema::{Estado, Tema, codigo};
+use crate::texto_sel::{self, LINEA, PARRAFO, pieza};
 
 /// Líneas de diff antes de «Ver más».
 const DIFF_LINEAS: usize = 14;
@@ -119,7 +120,8 @@ impl Deck {
         let ahora = ahora_ms();
         let llamadas: Vec<&Tarjeta> = a.llamadas(&g.id).collect();
         let anteriores = g.llamadas_totales.saturating_sub(llamadas.len() as u64);
-        let mut linea = div()
+        let mut linea = self
+            .zona_texto(div(), texto_sel::DETALLE, cx)
             .id("detalle-llamadas")
             .flex_1()
             .min_h_0()
@@ -155,7 +157,9 @@ impl Deck {
         }
         let n = llamadas.len();
         for (i, c) in llamadas.iter().enumerate() {
+            texto_sel::empezar(texto_sel::DETALLE + anteriores as usize + i, cx);
             linea = linea.child(self.paso(p, c, i + 1 == n, ahora, t, cx));
+            texto_sel::acabar(cx);
         }
 
         base.child(
@@ -502,13 +506,15 @@ impl Deck {
             let abrible = puede_ver_archivo(c);
             // `overflow_hidden` recorta en rectángulo: quien queda abajo
             // redondea sus propias esquinas.
-            caja =
-                caja.child(diff_corto(l, DIFF_LINEAS, t).when(!abrible, |d| d.rounded_b(px(7.))));
+            caja = caja
+                .child(diff_corto(l, DIFF_LINEAS, t, cx).when(!abrible, |d| d.rounded_b(px(7.))));
             if abrible {
                 caja = caja.child(self.pie_archivo(c, sobran, t, cx));
             }
         } else if es_mcp || !matches!(tipo, Tipo::Bash) {
-            let par = |k: String, v: String| {
+            let par = |i: usize, k: String, v: String| {
+                let antes = if i == 0 { PARRAFO } else { LINEA };
+                let valor = pieza(v).tras(antes, format!("{k}: ")).pintar(t, cx);
                 div()
                     .flex()
                     .gap(px(10.))
@@ -520,7 +526,7 @@ impl Deck {
                             .text_color(t.texto_2)
                             .child(k),
                     )
-                    .child(div().flex_1().min_w_0().child(v))
+                    .child(valor.flex_1().min_w_0())
             };
             caja = caja.child(
                 div()
@@ -534,7 +540,8 @@ impl Deck {
                     .children(
                         pr::argumentos(&c.entrada)
                             .into_iter()
-                            .map(|(k, v)| par(k, pr::acortar(&pr::limpiar(&v), 600))),
+                            .enumerate()
+                            .map(|(i, (k, v))| par(i, k, pr::acortar(&pr::limpiar(&v), 600))),
                     ),
             );
             if e != Estado::Error && !salida.is_empty() {
@@ -560,6 +567,7 @@ impl Deck {
                         comando,
                         false,
                         t,
+                        cx,
                     )
                     .max_h(px(160.))
                     .rounded(px(0.))
@@ -585,10 +593,10 @@ impl Deck {
                     .rounded_b(px(7.))
                     .text_size(px(12.))
                     .child(
-                        div()
+                        pieza(pr::resultado_corto(c, ahora))
+                            .pintar(t, cx)
                             .text_color(t.error)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(pr::resultado_corto(c, ahora)),
+                            .font_weight(FontWeight::SEMIBOLD),
                     ),
             );
         }
@@ -704,6 +712,7 @@ fn salida_oscura(c: &Tarjeta, texto: &str, ultima: bool, t: &Tema, cx: &App) -> 
         texto.to_owned(),
         false,
         t,
+        cx,
     )
     .max_h(px(220.))
     .rounded(px(0.))

@@ -12,6 +12,7 @@ use crate::componentes::*;
 use crate::preferencias::{ZOOM_MAX, ZOOM_MIN};
 use crate::presentacion::{self as pr, Tipo};
 use crate::tema::{Estado, Tema, fuente};
+use crate::texto_sel;
 
 // ---------------------------------------------------------------- disposición
 
@@ -754,7 +755,23 @@ impl Deck {
             .unwrap_or_default();
         let ahora = ahora_ms();
         let abrible = puede_ver_archivo(c);
-        div()
+        texto_sel::empezar(texto_sel::LLAMADA, cx);
+        let contenido = match &s.diff {
+            Some(l) => bloque_diff("diff-previa", l.clone(), t).flex_1().min_h_0(),
+            None => entrada_y_salida(
+                ("Entrada: lo que envió", "Salida: lo que recibió"),
+                &c.id,
+                (s.entrada.clone(), s.salida.clone()),
+                !c.estado.terminada(),
+                None,
+                t,
+                cx,
+            )
+            .flex_1()
+            .min_h_0(),
+        };
+        texto_sel::acabar(cx);
+        self.zona_texto(div(), texto_sel::LLAMADA, cx)
             .h(px(216.))
             .flex_none()
             .flex()
@@ -836,20 +853,7 @@ impl Deck {
                         ),
                     ),
             )
-            .child(match &s.diff {
-                Some(l) => bloque_diff("diff-previa", l.clone(), t).flex_1().min_h_0(),
-                None => entrada_y_salida(
-                    ("Entrada: lo que envió", "Salida: lo que recibió"),
-                    &c.id,
-                    s.entrada.clone(),
-                    s.salida.clone(),
-                    !c.estado.terminada(),
-                    None,
-                    t,
-                )
-                .flex_1()
-                .min_h_0(),
-            })
+            .child(contenido)
     }
 
     // ------------------------------------------------------------ un agente
@@ -950,7 +954,8 @@ impl Deck {
                     .on_click(cx.listener(move |d, _, _, cx| d.ver_detalle(id.clone(), cx))),
             );
 
-        let mut columna = div()
+        let mut columna = self
+            .zona_texto(div(), texto_sel::FLUJO, cx)
             .id("llamadas-agente")
             .flex_1()
             .min_w_0()
@@ -970,7 +975,13 @@ impl Deck {
             if i > 0 {
                 columna = columna.child(div().ml(px(28.)).w(px(2.)).h(px(16.)).bg(t.borde_fuerte));
             }
+            // La más nueva va arriba; contando desde la primera, su fila no cambia al llegar otra.
+            texto_sel::empezar(
+                texto_sel::FLUJO_FIN - (g.llamadas_totales as usize).saturating_sub(i),
+                cx,
+            );
             columna = columna.child(self.llamada_de_agente(p, c, i == 0, ahora, t, cx));
+            texto_sel::acabar(cx);
         }
 
         div()
@@ -1131,16 +1142,16 @@ impl Deck {
                     .max_h(px(260.))
                     .overflow_y_scroll()
                     .rounded(px(6.))
-                    .child(diff_corto(&l, 80, t)),
+                    .child(diff_corto(&l, 80, t, cx)),
             ),
             None => caja.child(entrada_y_salida(
                 ("Lo que envió", "Lo que recibió"),
                 &c.id,
-                pr::texto_entrada(c).into(),
-                pr::texto_salida(c).into(),
+                (pr::texto_entrada(c).into(), pr::texto_salida(c).into()),
                 !c.estado.terminada(),
                 Some(120.),
                 t,
+                cx,
             )),
         };
         caja.when(puede_ver_archivo(c), |d| {
@@ -1300,11 +1311,11 @@ fn nodo(id: impl Into<ElementId>, (x, y): (f32, f32), (w, h): (f32, f32), z: f32
 fn entrada_y_salida(
     (titulo_e, titulo_s): (&'static str, &'static str),
     id: &str,
-    entrada: SharedString,
-    salida: SharedString,
+    (entrada, salida): (SharedString, SharedString),
     en_curso: bool,
     alto: Option<f32>,
     t: &Tema,
+    cx: &App,
 ) -> Div {
     let columna = |titulo: &'static str, clave: &str, texto: SharedString, apagado: bool| {
         div()
@@ -1327,6 +1338,7 @@ fn entrada_y_salida(
                     texto,
                     apagado,
                     t,
+                    cx,
                 )
                 .map(|d| match alto {
                     Some(h) => d.h(px(h)),

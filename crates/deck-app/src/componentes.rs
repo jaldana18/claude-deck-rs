@@ -7,6 +7,7 @@ use gpui::{prelude::*, *};
 
 use crate::presentacion::{Linea, Signo, Tipo};
 use crate::tema::{Estado, Tema, codigo, fuente};
+use crate::texto_sel::{LINEA, PARRAFO, pieza};
 
 pub fn icono(ruta: &'static str, lado: f32, color: impl Into<Hsla>) -> Svg {
     svg()
@@ -206,6 +207,7 @@ pub fn bloque_texto(
     texto: impl Into<SharedString>,
     apagado: bool,
     t: &Tema,
+    cx: &App,
 ) -> Stateful<Div> {
     div()
         .id(id)
@@ -222,10 +224,11 @@ pub fn bloque_texto(
         .line_height(px(18.))
         .px(px(10.))
         .py(px(7.))
-        .child(div().w_full().child(texto.into()))
+        .child(pieza(texto).oscura().pintar(t, cx).w_full())
 }
 
-pub fn fila_diff(l: &Linea) -> Div {
+/// `primera` empieza bloque en el texto que se copia.
+pub fn fila_diff(l: &Linea, primera: bool, t: &Tema, cx: &App) -> Div {
     let (fondo, color, signo) = match l.signo {
         Signo::Mas => (Some(codigo::FILA_AGREGADA), codigo::VERDE, " +"),
         Signo::Menos => (Some(codigo::FILA_QUITADA), codigo::ROJO, " -"),
@@ -254,7 +257,12 @@ pub fn fila_diff(l: &Linea) -> Div {
                 .when(l.signo == Signo::Salto, |d| {
                     d.text_color(rgb(codigo::TEXTO_2))
                 })
-                .child(l.texto.clone()),
+                .child(
+                    pieza(l.texto.clone())
+                        .oscura()
+                        .tras(if primera { PARRAFO } else { LINEA }, String::new())
+                        .pintar(t, cx),
+                ),
         )
 }
 
@@ -277,9 +285,11 @@ pub fn bloque_diff(id: impl Into<ElementId>, lineas: Rc<Vec<Linea>>, t: &Tema) -
         .max_by_key(|(_, l)| l.texto.chars().count())
         .map(|(i, _)| i);
     let n = lineas.len();
-    caja_codigo(t).rounded(px(7.)).child(
-        uniform_list(id, n, move |r, _, _| {
-            r.map(|i| fila_diff(&lineas[i])).collect::<Vec<_>>()
+    let t = *t;
+    caja_codigo(&t).rounded(px(7.)).child(
+        uniform_list(id, n, move |r, _, cx| {
+            r.map(|i| fila_diff(&lineas[i], i == 0, &t, cx))
+                .collect::<Vec<_>>()
         })
         .with_width_from_item(mas_ancha)
         .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
@@ -287,8 +297,9 @@ pub fn bloque_diff(id: impl Into<ElementId>, lineas: Rc<Vec<Linea>>, t: &Tema) -
     )
 }
 
-pub fn diff_corto(lineas: &[Linea], max: usize, t: &Tema) -> Div {
-    caja_codigo(t).children(lineas.iter().take(max).map(fila_diff))
+pub fn diff_corto(lineas: &[Linea], max: usize, t: &Tema, cx: &App) -> Div {
+    let filas = lineas.iter().take(max).enumerate();
+    caja_codigo(t).children(filas.map(|(i, l)| fila_diff(l, i == 0, t, cx)))
 }
 
 pub fn mas_menos(mas: usize, menos: usize, t: &Tema) -> Div {

@@ -14,6 +14,7 @@ use crate::pestanas::carpeta;
 use crate::presentacion::{self as pr, Fila, Tipo};
 use crate::rutas::Buscador;
 use crate::tema::{Estado, Tema, espacio, fuente, radio, texto};
+use crate::texto_sel::{self, pieza};
 
 const SANGRIA: f32 = 32.;
 const LLAMADAS_VISIBLES: usize = 3;
@@ -37,6 +38,13 @@ const SUGERENCIAS: [(&str, &str); 3] = [
 impl Deck {
     /// Se llama durante el maquetado, ya sin el candado que tomó `render`.
     pub fn fila_chat(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        texto_sel::empezar(texto_sel::CHAT + i, cx);
+        let fila = self.construir_fila(i, cx);
+        texto_sel::acabar(cx);
+        fila
+    }
+
+    fn construir_fila(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let t = *cx.global::<Tema>();
         let deck = cx.weak_entity();
         let Some(p) = self.actual_mut() else {
@@ -112,7 +120,7 @@ impl Deck {
                             ),
                     );
                 mensaje_propio(
-                    pr::acortar(&pr::limpiar(&texto), 8000),
+                    pieza(pr::acortar(&pr::limpiar(&texto), 8000)).pintar(&t, cx),
                     &adjuntos,
                     hora,
                     i > 0,
@@ -204,7 +212,7 @@ impl Deck {
                                 .border_color(t.pensando)
                                 .bg(t.pensando_suave)
                                 .line_height(px(20.))
-                                .child(pr::limpiar(&texto_de(n))),
+                                .child(pieza(pr::limpiar(&texto_de(n))).pintar(&t, cx)),
                         )
                     });
                 respuesta(abre, hora, contenido, &t).into_any_element()
@@ -445,7 +453,7 @@ fn autor(nombre: &'static str, hora: Option<String>, t: &Tema) -> Div {
 }
 
 fn mensaje_propio(
-    contenido: String,
+    contenido: Div,
     adjuntos: &[String],
     hora: Option<String>,
     separa: bool,

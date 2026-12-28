@@ -9,6 +9,7 @@ use crate::centro::LISTA_AGENTES;
 use crate::componentes::*;
 use crate::ordenes::Ejecutar;
 use crate::tema::{Estado, Tema, fuente};
+use crate::texto_sel::{self, Textos};
 
 /// Lo que el chat no puede quitarle a la vista de agentes.
 const CENTRO_MIN: f32 = 380.;
@@ -18,6 +19,17 @@ impl Render for Deck {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.global::<Tema>();
         self.nombrar();
+        let textos = Textos::de(cx);
+        match self.actual().filter(|_| !self.centro) {
+            Some(p) => {
+                textos.cuadro(&p.id);
+                if let Some(i) = p.filas_cambiadas.take() {
+                    textos.cambiaron(texto_sel::CHAT, i);
+                }
+            }
+            None => textos.cuadro(""),
+        }
+        self.copiar_pendiente(cx);
         if self.desplazos.avanzar() {
             window.request_animation_frame();
         }
@@ -29,7 +41,7 @@ impl Render for Deck {
             None => self.sin_pestanas(&t, cx).into_any_element(),
         };
 
-        div()
+        self.escuchar_seleccion(div(), cx)
             .size_full()
             .relative()
             .flex()
@@ -112,6 +124,7 @@ impl Render for Deck {
             .children(self.menu_pestana(&t, cx))
             .children(self.menu_umbral(&t, cx))
             .children(self.menu_ruta(&t, cx))
+            .children(self.menu_texto(&t, cx))
             .children(self.menu_mas_pestanas(self.sitio_pestanas(window).0, &t, cx))
             .children(
                 self.vista_capa(&t, cx)

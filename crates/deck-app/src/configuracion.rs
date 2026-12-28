@@ -163,7 +163,7 @@ impl Deck {
                 Seccion::Skills => self.filas_elementos(&c.skills, t, cx),
                 Seccion::Mcp => self.filas_elementos(&c.mcp, t, cx),
                 Seccion::Hooks => self.filas_hooks(&c.hooks, t, cx),
-                Seccion::ClaudeMd => filas_claude_md(c, t),
+                Seccion::ClaudeMd => filas_claude_md(c, t, cx),
             },
         };
         let filas = if filas.is_empty() {
@@ -387,7 +387,7 @@ fn etiqueta(texto: &'static str, t: &Tema) -> Div {
         .child(texto)
 }
 
-fn filas_claude_md(c: &ConfigProyecto, t: &Tema) -> Vec<AnyElement> {
+fn filas_claude_md(c: &ConfigProyecto, t: &Tema, cx: &App) -> Vec<AnyElement> {
     por_ambito(
         &c.claude_md,
         |m| m.ambito,
@@ -429,7 +429,7 @@ fn filas_claude_md(c: &ConfigProyecto, t: &Tema) -> Vec<AnyElement> {
                 )
                 .when(m.existe, |d| {
                     d.child(
-                        bloque_texto(("md-previa", i), m.vista_previa.clone(), false, t)
+                        bloque_texto(("md-previa", i), m.vista_previa.clone(), false, t, cx)
                             .max_h(px(260.)),
                     )
                 })

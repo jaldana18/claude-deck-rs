@@ -44,6 +44,7 @@ mod sprint;
 mod sucesos;
 mod tema;
 mod terminal;
+mod texto_sel;
 mod ventana;
 
 use std::path::PathBuf;
@@ -99,6 +100,7 @@ fn iniciar(
     let almacen = std::sync::Arc::new(Store::en(store.dir())?);
     let (gestor, apartado, eventos) = Deck::crear_gestor(store, cx)?;
     cx.set_global(app::tema_de(&gestor.estado().ajustes));
+    cx.set_global(texto_sel::Textos::default());
 
     // Para pruebas: la ventana se queda detrás de todo y no toma el foco.
     let al_fondo = std::env::var_os("DECK_SIN_FOCO").is_some();

@@ -221,6 +221,17 @@ impl Campo {
         cx.notify();
     }
 
+    pub fn hay_seleccion(&self) -> bool {
+        !self.seleccion.is_empty()
+    }
+
+    /// El cursor se queda donde está.
+    pub fn sin_seleccion(&mut self, cx: &mut Context<Self>) {
+        if self.hay_seleccion() {
+            self.mover(self.cursor(), cx);
+        }
+    }
+
     /// Texto hasta el cursor.
     pub fn antes_del_cursor(&self) -> &str {
         &self.texto[..self.cursor()]

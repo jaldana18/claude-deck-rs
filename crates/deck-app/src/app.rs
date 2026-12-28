@@ -1,6 +1,6 @@
 //! Estado de la ventana: pestañas, vistas y comandos hacia el gestor.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -41,6 +41,7 @@ use crate::sprint::Tablero;
 use crate::sucesos::{Clase, Suceso, Vistos};
 use crate::tema::{Estado, Tema};
 use crate::terminal::VistaTerminal;
+use crate::texto_sel::Textos;
 
 pub const CHAT_MIN: f32 = 420.;
 pub const CHAT_MAX: f32 = 900.;
@@ -87,6 +88,8 @@ pub enum Menu {
     Pestana(usize, Point<Pixels>),
     /// La ruta de `ruta_menu`, donde se hizo clic.
     Ruta(Point<Pixels>),
+    /// El texto seleccionado o el mensaje donde se hizo clic.
+    Texto(Point<Pixels>),
     /// Desde cuándo se ocultan los agentes terminados.
     Umbral(Point<Pixels>),
     /// Las pestañas que no caben en la barra.
@@ -284,6 +287,8 @@ pub struct Pestana {
     pub agente_abierto: Option<String>,
     pub agente_detalle: String,
     pub seleccion: Option<Seleccion>,
+    /// Primera fila del chat que dejó de ser la misma desde el último cuadro.
+    pub filas_cambiadas: Cell<Option<usize>>,
     pub visor: Option<Visor>,
     /// Tarjetas que el usuario abrió o cerró a mano.
     pub plegado: HashMap<String, bool>,
@@ -304,6 +309,7 @@ impl Pestana {
         cx.subscribe(&campo, move |d: &mut Deck, _, e, cx| match e {
             EventoCampo::Enviar => d.enviar_mensaje(&id, cx),
             EventoCampo::Cambio => {
+                Textos::de(cx).olvidar_mensaje();
                 d.despertar_al_teclear(&id, cx);
                 d.sugerir(&id, cx)
             }
@@ -377,6 +383,7 @@ impl Pestana {
             agente_abierto: None,
             agente_detalle: PRINCIPAL.into(),
             seleccion: None,
+            filas_cambiadas: Cell::new(None),
             visor: None,
             plegado: HashMap::new(),
             zoom: disposicion.zoom,
@@ -514,6 +521,11 @@ impl Pestana {
         // La fila final (texto en curso o actividad) no está en `filas`.
         self.lista
             .splice(iguales..self.filas.len() + 1, nuevas.len() + 1 - iguales);
+        // Añadir por el final no cambia las que ya había.
+        if iguales < self.filas.len() {
+            let antes = self.filas_cambiadas.get().unwrap_or(iguales);
+            self.filas_cambiadas.set(Some(antes.min(iguales)));
+        }
         self.filas = nuevas;
     }
 

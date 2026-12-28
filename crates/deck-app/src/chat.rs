@@ -10,6 +10,7 @@ use crate::campo::Campo;
 use crate::componentes::*;
 use crate::presentacion::{self as pr, Tipo};
 use crate::tema::{Estado, Tema, codigo};
+use crate::texto_sel;
 
 const MODOS: [(ModoPermisos, &str, &str); 4] = [
     (
@@ -141,15 +142,18 @@ impl Deck {
                             .child(self.chat_vacio(p, t, cx).max_w(px(LECTURA)))
                             .into_any_element()
                     } else {
-                        list(
+                        let lista = list(
                             p.lista.clone(),
                             cx.processor(|d: &mut Deck, i: usize, _, cx| {
                                 centrar(d.fila_chat(i, cx)).into_any_element()
                             }),
                         )
                         .size_full()
-                        .pt(px(16.))
-                        .into_any_element()
+                        .pt(px(16.));
+                        self.zona_texto(div(), texto_sel::CHAT, cx)
+                            .size_full()
+                            .child(lista)
+                            .into_any_element()
                     })
                     .when(alejado, |d| {
                         d.child(
@@ -427,7 +431,7 @@ impl Deck {
                                     .child(format!("-{menos}")),
                             ),
                     )
-                    .children(l.iter().take(60).map(fila_diff))
+                    .children(l.iter().take(60).map(|l| fila_diff(l, false, t, cx)))
                     .when(l.len() > 60, |d| {
                         d.child(linea().child(format!("⋯ {} líneas más", l.len() - 60)))
                     })
