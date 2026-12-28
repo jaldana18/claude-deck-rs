@@ -1,0 +1,3 @@
+# El PC corre servicios en producción: un build de cargo no debe acaparar la CPU.
+[build]
+jobs = 4
