@@ -35,9 +35,11 @@ conversación) con su estado. Reglas:
 | Panel global de sesiones: `listar_sesiones()`, sesión ya abierta y renombrar | Terminado | Lee cabecera, cola y muestras; 47 sesiones reales (2 GB) en 0,33 s en debug. `Gestor::listar_sesiones`, `pestana_de_sesion`, `renombrar`, `titulo_automatico`; `titulo_manual` evita que un título automático pise el del usuario. |
 | Grafo de Git (`deck-git`) | Terminado | Port de `gitPanel.ts` (rama, cambios, log con carriles); 6 tests. |
 | Servidor de hooks para pestañas terminal (`deck-hooks`) | Terminado | Prefiere el puerto 43118; si está ocupado (es el del acceso remoto de la app Electron) toma uno libre y cada terminal lo lleva en su entorno. Probado con `claude -p` real en una terminal de `deck-pty`; `Notification` solo con el comando real, no con el CLI. |
-| Sprint de Azure DevOps vía MCP `azure-devops` (`deck-sprint`) | En curso | Backend implementado y probado solo con un servidor MCP falso. Falta: probarlo con el servidor real (requiere las credenciales del usuario) y el panel. Quién: frontend. |
-| Terminal PowerShell integrada (ConPTY) | En curso | Backend terminado: `deck-pty` (5 tests con ConPTY real) e historial en `deck-store`. Falta la pestaña. Quién: frontend. |
-| Búsqueda global de chats | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
+| Sprint de Azure DevOps vía MCP `azure-devops` (`deck-sprint`) | Terminado | Backend 7ca9fb5; panel frontend 1c03da7. Sin probar con Azure real: responde 401, el usuario debe renovar la credencial. |
+| Terminal PowerShell integrada (ConPTY) | Terminado | Backend `deck-pty`/`deck-hooks`; frontend b937b1b (consola por proyecto y pestaña con la TUI de Claude). Sin probar: copiar/pegar, historial restaurado y avisos de atención por hooks. |
+| Búsqueda global de chats | Terminado | Frontend 4913e96 (paleta y panel de sesiones). |
+| Importar de Claude Deck v1 (pestañas, snippets, preferencias) y sesiones dormidas hasta abrirlas | Terminado | Frontend 1d275f6. Instalado en este PC: 9 pestañas y preferencias de 6 proyectos importadas. |
+| Versión 1.0.0: instalador propio (`ClaudeDeck-Setup-1.0.0.exe`, acepta `/S`) publicado en `jaldana18/claude-deck` para que v1 se actualice sola a la RS; actualizador de la RS con la misma fuente | Terminado | Instalador b89f502, actualizador 2a16bb1. Instalado en este PC. Falta publicar la Release (prerelease) tras la prueba del usuario. |
 | Acceso remoto desde el móvil | Encolado | Motivo: fuera de la primera versión por decisión del usuario. Desbloquea: decisión del usuario. La API Comando/Evento ya es serializable para añadirlo. |
 | Agente ODD para Claude Code | Terminado | Skill `odd` (`.claude/skills/odd/`) + subagente `odd-verificador`; `claude` los reconoce. Instalados a nivel de este proyecto; para usarlos en todos, copiarlos a `~/.claude/`. |
 
@@ -52,13 +54,15 @@ conversación) con su estado. Reglas:
 | Vistas Detalle y Global | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
 | Panel Salud | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
 | Pestañas reales con restauración, tema claro/oscuro | Terminado | Rama `frontend` (5009a5c, cbc82c7). Probado con sesiones reales; capturas en `docs/capturas`. |
-| Pulido visual (chat con más jerarquía, superficies, selector de llamadas visibles) | En curso | Quién: subagente frontend. Pedido del usuario tras revisar la fase 1. |
-| Renombrar sesiones, ancho fijo de pestañas, panel global de sesiones | En curso | Quién: backend (`listar_sesiones`, `titulo_manual`) y frontend (UI), con prioridad tras el pulido. |
-| Pantalla de autocompactado, copiar código y comandos, markdown completo, paridad de UI con la app Electron | En curso | Quién: subagente frontend, con prioridad tras el pulido. |
-| Atajos de la app Electron mejorados (Ctrl+Tab, Ctrl+1..9, hoja de atajos) y modo «Solo chat» | En curso | Quién: subagente frontend, misma prioridad que la paridad de UI. |
-| Centro de mando y chat amplio | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
-| Paleta de comandos, notificaciones de estado, modo bandeja | En curso | Quién: subagente frontend, tras el pulido visual (cola enviada). |
+| Pulido visual (chat con más jerarquía, superficies, selector de llamadas visibles) | Terminado | Rama `frontend` (6d1cd83…6b91cef). Capturas `chat`, `solo-chat`. |
+| Renombrar sesiones, ancho fijo de pestañas, panel global de sesiones | Terminado | Backend 75a2940; frontend 6b91cef. El título manual vive en la pestaña (decisión: si se cierra, se pierde). |
+| Pantalla de autocompactado, copiar código y comandos, markdown completo, paridad de UI con la app Electron | Terminado | Frontend 6b91cef. Sin probar en ejecución: «Copiado» y adjuntos (no se pisó el portapapeles del usuario). Snippets, resumen de archivos por turno y reintentar con otro modelo siguen en la cola del frontend. |
+| Atajos de la app Electron mejorados (Ctrl+Tab, Ctrl+1..9, hoja de atajos) y modo «Solo chat» | Terminado | Frontend 6b91cef. Hoja de atajos con Ctrl+/; Ctrl+Tab por uso reciente con vista previa. |
+| Centro de mando y chat amplio | Terminado | Frontend ccd8fd2. |
+| Paleta de comandos, notificaciones de estado, modo bandeja | Terminado | Frontend 6b91cef (paleta) y 628c0f6 (avisos, bandeja, instancia única). |
 | Ajustes de backend pedidos por el frontend | Terminado | Backend listo (ver su tabla); falta consumirlos en la interfaz. |
 
 ## Decisiones
 - Se mantiene la estructura fija del diseño de Claude Deck 2 (chat + vista + barra lateral). Los paneles en mosaico del pedido original quedan descartados por decisión del usuario.
+
+- Paneles Ramas y Configuración (b925a6b), snippets, archivos por turno y «Reintentar con…» (c2990c6): terminados. Decisiones del frontend (atajos, bandeja apagada por defecto, un panel lateral a la vez, instancia única) en el resumen de la entrega final.
