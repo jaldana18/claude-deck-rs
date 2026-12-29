@@ -131,7 +131,11 @@ unsafe extern "system" fn atender(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
 }
 
 unsafe fn menu(v: HWND) -> usize {
-    let estado = ancho(&TEXTO.lock().unwrap());
+    let estado = ancho(
+        &TEXTO
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
     let (mostrar, salir) = (ancho("Mostrar Claude Deck"), ancho("Salir"));
     unsafe {
         let menu = CreatePopupMenu();
@@ -168,7 +172,9 @@ pub fn activar(si: bool) {
 }
 
 pub fn resumir(texto: String) {
-    let mut t = TEXTO.lock().unwrap();
+    let mut t = TEXTO
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if *t != texto {
         *t = texto;
         drop(t);
@@ -209,7 +215,12 @@ fn notificar(orden: u32, globo: Option<(&str, &str)>) {
     d.hIcon = icono(lado_de(SM_CXSMICON)) as HICON;
     copiar(
         &mut d.szTip,
-        &format!("Claude Deck: {}", TEXTO.lock().unwrap()),
+        &format!(
+            "Claude Deck: {}",
+            TEXTO
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        ),
     );
     if let Some((titulo, texto)) = globo {
         d.uFlags |= NIF_INFO;
@@ -229,7 +240,9 @@ fn lado_de(medida: SYSTEM_METRICS_INDEX) -> i32 {
 
 fn icono(lado: i32) -> isize {
     static HECHOS: Mutex<Vec<(i32, isize)>> = Mutex::new(Vec::new());
-    let mut hechos = HECHOS.lock().unwrap();
+    let mut hechos = HECHOS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((_, h)) = hechos.iter().find(|(l, _)| *l == lado) {
         return *h;
     }

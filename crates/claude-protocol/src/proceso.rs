@@ -194,7 +194,9 @@ impl ProcesoClaude {
                 if n == 0 {
                     break;
                 }
-                let mut s = destino.lock().unwrap();
+                let mut s = destino
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 s.push_str(&String::from_utf8_lossy(&buf[..n]));
                 if s.len() > MAX_STDERR {
                     let mut corte = s.len() - MAX_STDERR;
@@ -225,7 +227,10 @@ impl ProcesoClaude {
 
     /// Últimos KB de stderr, para diagnosticar una salida inesperada.
     pub fn stderr_reciente(&self) -> String {
-        self.stderr.lock().unwrap().clone()
+        self.stderr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Cierra stdin y espera a que el proceso salga.

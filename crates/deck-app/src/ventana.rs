@@ -4,10 +4,12 @@
 use deck_store::ModoPestana;
 use gpui::{prelude::*, *};
 
+use crate::abrir::Como;
 use crate::app::{CHAT_MAX, CHAT_MIN, Capa, Deck, Panel, Pestana, Vista};
 use crate::centro::LISTA_AGENTES;
 use crate::componentes::*;
 use crate::ordenes::Ejecutar;
+use crate::rutas::Referencia;
 use crate::tema::{Estado, Tema, fuente};
 use crate::texto_sel::{self, Textos};
 
@@ -19,6 +21,7 @@ impl Render for Deck {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.global::<Tema>();
         self.nombrar();
+        self.registrar_errores();
         let textos = Textos::de(cx);
         match self.actual().filter(|_| !self.centro) {
             Some(p) => {
@@ -80,6 +83,7 @@ impl Render for Deck {
             })
             .child(titulo)
             .children(self.franja_actualizacion(&t, cx))
+            .children(self.franja_cierre(&t, cx))
             .children(self.aviso.clone().map(|a| {
                 franja_aviso(&t, a).child(
                     boton_icono("cerrar-aviso", "ui/cerrar.svg", 10., "Cerrar aviso", &t).on_click(
@@ -130,6 +134,40 @@ impl Render for Deck {
                 self.vista_capa(&t, cx)
                     .map(|c| deferred(c).with_priority(3)),
             )
+    }
+}
+
+impl Deck {
+    fn franja_cierre(&self, t: &Tema, cx: &mut Context<Self>) -> Option<Div> {
+        let i = self.informe.as_ref()?;
+        let (detalle, texto) = (i.detalle.clone(), i.texto.clone());
+        Some(
+            franja_aviso(t, i.aviso)
+                .child(
+                    boton_secundario("ver-cierre", "Ver detalles", 26., t).on_click(cx.listener(
+                        move |d, _, _, cx| {
+                            let r = Referencia {
+                                ruta: detalle.clone(),
+                                linea: None,
+                                columna: None,
+                            };
+                            d.abrir_ruta(r, Como::VsCode, cx)
+                        },
+                    )),
+                )
+                .child(
+                    boton_secundario("copiar-cierre", "Copiar informe", 26., t)
+                        .on_click(move |_, _, cx| copiar("copiar-cierre", texto.clone(), cx)),
+                )
+                .child(
+                    boton_icono("cerrar-cierre", "ui/cerrar.svg", 10., "Cerrar aviso", t).on_click(
+                        cx.listener(|d, _, _, cx| {
+                            d.informe = None;
+                            cx.notify();
+                        }),
+                    ),
+                ),
+        )
     }
 }
 

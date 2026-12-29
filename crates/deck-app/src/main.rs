@@ -36,6 +36,7 @@ mod presentacion;
 mod ramas;
 mod rastreo;
 mod recursos;
+mod registro;
 mod resaltado;
 mod rutas;
 mod salud;
@@ -61,28 +62,48 @@ fn main() {
         .filter(|p| p.is_dir())
         .and_then(|p| std::path::absolute(p).ok());
 
+    let datos = std::env::var_os("DECK_DATOS")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("ClaudeDeckRS")));
+    if let Some(d) = &datos {
+        registro::iniciar(d);
+    }
     let store = match std::env::var_os("DECK_DATOS") {
         Some(d) => Store::en(d),
         None => Store::por_defecto(),
     };
     let store = match store {
         Ok(s) => s,
-        Err(e) => return eprintln!("no se pudo abrir el estado guardado: {e}"),
+        Err(e) => {
+            log::error!("no se pudo abrir el estado guardado: {e}");
+            return;
+        }
     };
     let primera_vez = !store.existe();
     // Dos copias sobre los mismos datos se pisarían el estado.
     let Some(ordenes_bandeja) = bandeja::iniciar(store.dir()) else {
+        log::info!("ya había una copia abierta: se trae al frente");
         return;
     };
+    let informe = registro::empezar();
+    log::info!(
+        "arranque de Claude Deck {}, argumentos {:?}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::args_os().skip(1).collect::<Vec<_>>()
+    );
+    if let Some(i) = &informe {
+        log::warn!("{}: {}", i.aviso, i.detalle.display());
+    }
 
     gpui_platform::application()
         .with_assets(recursos::Recursos)
         .run(move |cx: &mut App| {
-            if let Err(e) = iniciar(store, primera_vez, ordenes_bandeja, carpeta, cx) {
-                eprintln!("no se pudo iniciar Claude Deck: {e}");
+            if let Err(e) = iniciar(store, primera_vez, ordenes_bandeja, carpeta, informe, cx) {
+                log::error!("no se pudo iniciar Claude Deck: {e}");
                 cx.quit();
             }
         });
+    registro::cierre_normal();
 }
 
 fn iniciar(
@@ -90,8 +111,15 @@ fn iniciar(
     primera_vez: bool,
     ordenes_bandeja: async_channel::Receiver<bandeja::DeBandeja>,
     carpeta: Option<PathBuf>,
+    informe: Option<registro::Informe>,
     cx: &mut App,
 ) -> Result<()> {
+    // Al apagar Windows, GPUI termina el proceso sin volver a `main`.
+    cx.on_app_quit(|_| {
+        registro::cierre_normal();
+        async {}
+    })
+    .detach();
     recursos::cargar_fuentes(cx)?;
     cx.set_reduce_motion(!animaciones_de_windows());
     cx.bind_keys(campo::atajos());
@@ -130,6 +158,7 @@ fn iniciar(
                     apartado,
                     eventos,
                     ordenes_bandeja,
+                    informe,
                 },
                 carpeta,
                 window,
@@ -146,7 +175,7 @@ fn iniciar(
         }
         Ok(_) => {}
         Err(e) => {
-            eprintln!("no se pudo abrir la ventana: {e}");
+            log::error!("no se pudo abrir la ventana: {e}");
             cx.update(|cx| cx.quit());
         }
     })

@@ -27,4 +27,6 @@ if ($setup.Length -le $app.Length) { throw 'el instalador no lleva la app dentro
 $dist = New-Item -ItemType Directory -Force "$raiz\target\dist"
 $salida = Join-Path $dist "ClaudeDeck-Setup-$version.exe"
 Copy-Item $setup $salida -Force
+# Para leer los informes de fallo de esta version; no se distribuye.
+Copy-Item "$raiz\target\release\deck_app.pdb" (Join-Path $dist "deck_app-$version.pdb") -Force
 Get-FileHash $salida -Algorithm SHA256 | Format-List Path, Hash

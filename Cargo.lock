@@ -1079,7 +1079,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "deck-app"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "async-channel",
  "claude-protocol",
@@ -1094,6 +1094,7 @@ dependencies = [
  "futures-lite",
  "gpui",
  "gpui_platform",
+ "log",
  "memchr",
  "pulldown-cmark",
  "raw-window-handle",

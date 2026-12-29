@@ -444,7 +444,7 @@ fn fecha_local(ms: u64) -> (u16, u16, u16, u16, u16) {
         ) -> i32;
     }
     // FILETIME cuenta tramos de 100 ns desde 1601.
-    let f = (ms + 11_644_473_600_000) * 10_000;
+    let f = ms.saturating_add(11_644_473_600_000).saturating_mul(10_000);
     let (mut utc, mut l) = ([0u16; 8], [0u16; 8]);
     // SAFETY: SYSTEMTIME son ocho u16 y FILETIME ocho bytes; ambos viven aquí.
     unsafe {

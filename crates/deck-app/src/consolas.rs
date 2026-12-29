@@ -11,6 +11,7 @@ use gpui::{prelude::*, *};
 use crate::app::{Deck, Panel, Pestana, ahora_ms};
 use crate::componentes::*;
 use crate::presentacion as pr;
+use crate::registro::EnFondo;
 use crate::sucesos::{Clase, Suceso};
 use crate::tema::{Estado, Tema, espacio, radio, texto};
 use crate::terminal::{EventoVista, VistaTerminal};
@@ -41,7 +42,7 @@ impl Deck {
         let (tx, rx) = async_channel::unbounded::<EventoHook>();
         match ServidorHooks::iniciar(PUERTO, tx) {
             Ok((s, servir)) => {
-                cx.background_executor().spawn(servir).detach();
+                cx.background_executor().en_fondo(servir).detach();
                 self.hooks = Some(s);
             }
             Err(e) => {
@@ -372,7 +373,7 @@ impl Deck {
         let guardar = move || {
             for (id, v) in volcados {
                 if let Err(e) = almacen.guardar_historial(&id, &v) {
-                    eprintln!("no se guardó el historial de {id}: {e}");
+                    log::error!("no se guardó el historial de {id}: {e}");
                 }
             }
         };
@@ -380,7 +381,7 @@ impl Deck {
             guardar()
         } else {
             cx.background_executor()
-                .spawn(async move { guardar() })
+                .en_fondo(async move { guardar() })
                 .detach()
         }
     }
@@ -398,7 +399,7 @@ impl Deck {
                 .filter_map(|c| c.as_str())
         }));
         if let Err(e) = self.almacen.podar_historiales(&vigentes) {
-            eprintln!("no se podaron los historiales: {e}");
+            log::error!("no se podaron los historiales: {e}");
         }
     }
 

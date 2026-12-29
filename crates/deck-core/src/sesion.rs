@@ -2,6 +2,7 @@
 //! de actividad y la API de comandos y eventos que consume la UI.
 
 use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, RwLock};
@@ -12,6 +13,7 @@ use claude_protocol::mensajes::Bloque;
 use claude_protocol::{
     Conexion, DecisionPermiso, Mensaje, ModoPermisos, OpcionesSesion, ProcesoClaude,
 };
+use futures_lite::FutureExt as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -164,7 +166,11 @@ impl Sesion {
                         .get("current_permission_mode")
                         .and_then(Value::as_str)
                     {
-                        let cambios = c.actividad.write().unwrap().fijar_modo(m);
+                        let cambios = c
+                            .actividad
+                            .write()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .fijar_modo(m);
                         c.cambios(cambios);
                     }
                     c.emitir(Evento::Catalogo {
@@ -172,7 +178,11 @@ impl Sesion {
                         catalogo,
                     });
                     if let Ok(uso) = c.conexion.uso_contexto().await {
-                        let cambios = c.actividad.write().unwrap().fijar_contexto(&uso);
+                        let cambios = c
+                            .actividad
+                            .write()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .fijar_contexto(&uso);
                         c.cambios(cambios);
                     }
                 }
@@ -180,7 +190,16 @@ impl Sesion {
             }
         }));
         let c = ctx.clone();
-        lanzar(Box::pin(async move { c.bucle_mensajes(proceso).await }));
+        lanzar(Box::pin(async move {
+            let bucle = AssertUnwindSafe(c.bucle_mensajes(proceso)).catch_unwind();
+            if bucle.await.is_err() {
+                c.emitir(Evento::Terminada {
+                    pestana: c.pestana.clone(),
+                    codigo: None,
+                    stderr: "fallo interno al leer la respuesta".into(),
+                });
+            }
+        }));
         lanzar(Box::pin(
             async move { ctx.bucle_comandos(rx_comandos).await },
         ));
@@ -209,7 +228,9 @@ impl Sesion {
     /// Estado actual. La UI lo lee al recibir `Evento::Cambios`; no conviene
     /// mantener el candado entre frames.
     pub fn actividad(&self) -> std::sync::RwLockReadGuard<'_, Actividad> {
-        self.actividad.read().unwrap()
+        self.actividad
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -254,7 +275,10 @@ impl Contexto {
             self.completar(&mut m);
             let fin_de_turno = matches!(&m, Mensaje::Resultado(r) if r.es_exito());
             let (cambios, compactar) = {
-                let mut a = self.actividad.write().unwrap();
+                let mut a = self
+                    .actividad
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let cambios = a.aplicar(&m, self.ms());
                 let compactar = fin_de_turno
                     && !a.salud.compactando
@@ -270,7 +294,11 @@ impl Contexto {
                 self.enviar_texto("/compact").await;
             }
         }
-        let cambios = self.actividad.write().unwrap().cerrar_abiertas(self.ms());
+        let cambios = self
+            .actividad
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cerrar_abiertas(self.ms());
         self.cambios(cambios);
         let codigo = proceso.esperar().await.ok().and_then(|s| s.code());
         self.emitir(Evento::Terminada {
@@ -287,7 +315,10 @@ impl Contexto {
             // `structuredPatch`, así que no habría diff con números de línea.
             Mensaje::Usuario(u) if u.tool_use_result.is_none() => {
                 let entrada = {
-                    let a = self.actividad.read().unwrap();
+                    let a = self
+                        .actividad
+                        .read()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let mut editadas = u.message.content.bloques().iter().filter_map(|b| match b {
                         Bloque::ResultadoHerramienta {
                             tool_use_id,
@@ -305,7 +336,10 @@ impl Contexto {
             }
             Mensaje::Resultado(_) => {
                 let (sesion, pendientes) = {
-                    let a = self.actividad.read().unwrap();
+                    let a = self
+                        .actividad
+                        .read()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     (a.session_id.clone(), a.agentes_por_medir())
                 };
                 let Some(ruta) = sesion.and_then(|s| transcript::ruta_transcript(&self.cwd, &s))
@@ -314,7 +348,10 @@ impl Contexto {
                 };
                 for (agente, tarea) in pendientes {
                     if let Some(uso) = transcript::uso_de_subagente(&ruta, &tarea) {
-                        self.actividad.write().unwrap().fijar_uso(&agente, uso);
+                        self.actividad
+                            .write()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .fijar_uso(&agente, uso);
                     }
                 }
             }
@@ -328,11 +365,11 @@ impl Contexto {
             Err(e) => return self.error(format!("no se pudo adjuntar {e}")),
         };
         let nombres = adjuntos.iter().map(Adjunto::nombre).collect();
-        let cambios =
-            self.actividad
-                .write()
-                .unwrap()
-                .registrar_envio_con(texto, nombres, self.ms());
+        let cambios = self
+            .actividad
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .registrar_envio_con(texto, nombres, self.ms());
         self.cambios(cambios);
         if let Err(e) = self.conexion.enviar_contenido(contenido).await {
             self.error(format!("no se pudo enviar el mensaje: {e}"));
@@ -343,7 +380,7 @@ impl Contexto {
         let tarea = self
             .actividad
             .read()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .tarea_de(agente)
             .map(str::to_owned);
         match tarea {
@@ -359,7 +396,7 @@ impl Contexto {
         let cambios = self
             .actividad
             .write()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .registrar_envio(texto, self.ms());
         self.cambios(cambios);
         if let Err(e) = self.conexion.enviar_texto(texto).await {
@@ -380,8 +417,11 @@ impl Contexto {
                 }
                 Comando::DetenerAgente { agente } => self.detener_agente(&agente).await,
                 Comando::CambiarAutocompactado { umbral } => {
-                    self.actividad.write().unwrap().salud.autocompactar =
-                        umbral.filter(|u| *u > 0.0 && *u <= 1.0);
+                    self.actividad
+                        .write()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .salud
+                        .autocompactar = umbral.filter(|u| *u > 0.0 && *u <= 1.0);
                     self.cambios(vec![Cambio::Salud]);
                     Ok(())
                 }
@@ -411,7 +451,7 @@ impl Contexto {
         let Some(solicitud) = self
             .actividad
             .read()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .solicitud(request_id)
             .cloned()
         else {
@@ -441,11 +481,11 @@ impl Contexto {
         self.conexion
             .responder_permiso(request_id, &solicitud, &decision)
             .await?;
-        let cambios =
-            self.actividad
-                .write()
-                .unwrap()
-                .registrar_decision(request_id, &decision, self.ms());
+        let cambios = self
+            .actividad
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .registrar_decision(request_id, &decision, self.ms());
         self.cambios(cambios);
         Ok(())
     }

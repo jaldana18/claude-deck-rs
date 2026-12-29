@@ -19,6 +19,7 @@ use crate::app::{Capa, Deck, Pestana, ahora_ms};
 use crate::capas::{marco, titulo_capa};
 use crate::componentes::*;
 use crate::presentacion::plural;
+use crate::registro::EnFondo;
 use crate::snippets;
 use crate::tema::{Tema, espacio, texto};
 
@@ -65,7 +66,7 @@ fn volcar(i: &Importacion, gestor: &Gestor, almacen: &Store) -> Result<Hecho, St
             && hecho.pestanas.contains(&p.guardada.id)
             && let Err(e) = almacen.guardar_historial(&p.guardada.id, h)
         {
-            eprintln!("no se importó el historial de {}: {e}", p.guardada.id);
+            log::error!("no se importó el historial de {}: {e}", p.guardada.id);
         }
     }
     Ok(hecho)
@@ -134,7 +135,10 @@ fn corregir_desde(origen: Option<PathBuf>, gestor: &Gestor) {
         Some(d) => match v1::leer(&d) {
             Ok(i) => i,
             // Se vuelve a intentar en el próximo arranque.
-            Err(e) => return eprintln!("no se pudo leer el estado de v1: {e}"),
+            Err(e) => {
+                log::error!("no se pudo leer el estado de v1: {e}");
+                return;
+            }
         },
         None => Importacion::default(),
     };
@@ -146,7 +150,7 @@ fn corregir_desde(origen: Option<PathBuf>, gestor: &Gestor) {
         e.ajustes[PERMISOS_CORREGIDOS] = true.into();
     });
     if let Err(e) = r {
-        eprintln!("no se guardó la corrección de permisos: {e}");
+        log::error!("no se guardó la corrección de permisos: {e}");
     }
 }
 
@@ -176,7 +180,7 @@ impl Deck {
         };
         let leida = cx
             .background_executor()
-            .spawn(async move { v1::leer(&dir) });
+            .en_fondo(async move { v1::leer(&dir) });
         cx.spawn(async move |this, cx| {
             let r = leida.await;
             this.update(cx, |d, cx| {
@@ -269,7 +273,7 @@ impl Deck {
             return;
         }
         p.pintando = true;
-        let lectura = cx.background_executor().spawn(async move {
+        let lectura = cx.background_executor().en_fondo(async move {
             ruta.map_or_else(|| Ok(Actividad::new()), |r| transcript::repintar(&r))
         });
         cx.spawn(async move |this, cx| {

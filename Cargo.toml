@@ -22,6 +22,10 @@ async-net = "2"
 async-io = "2"
 blocking = "1"
 
+# Con `deck_app.pdb` junto al ejecutable, los informes de fallo nombran las funciones.
+[profile.release]
+debug = "line-tables-only"
+
 [profile.dev]
 debug = "line-tables-only"
 

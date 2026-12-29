@@ -11,6 +11,7 @@ use gpui::{prelude::*, *};
 use crate::app::{Deck, Pestana, ahora_ms};
 use crate::componentes::*;
 use crate::presentacion::{self as pr, plural};
+use crate::registro::EnFondo;
 use crate::salud::{cabecera_panel, panel_lateral};
 use crate::tema::{Tema, espacio, radio, texto};
 
@@ -84,7 +85,7 @@ impl Deck {
         let (texto, tarea) = match (prefs.azure_proyecto, prefs.azure_equipo) {
             (Some(p), Some(e)) => (
                 "Leyendo el sprint…",
-                cx.background_executor().spawn(async move {
+                cx.background_executor().en_fondo(async move {
                     let i = azure.iteraciones(&c, &p, &e).await?;
                     let s = azure.sprint(&c, &p, &e, elegida.as_deref()).await?;
                     Ok(Paso::Listo(Box::new(s), i))
@@ -92,7 +93,7 @@ impl Deck {
             ),
             (Some(p), None) => (
                 "Buscando los equipos…",
-                cx.background_executor().spawn(async move {
+                cx.background_executor().en_fondo(async move {
                     let e = azure.equipos(&c, &p).await?;
                     Ok(Paso::Equipo(p, e))
                 }),
@@ -100,7 +101,7 @@ impl Deck {
             _ => (
                 "Buscando tus proyectos…",
                 cx.background_executor()
-                    .spawn(async move { Ok(Paso::Proyecto(azure.proyectos(&c).await?)) }),
+                    .en_fondo(async move { Ok(Paso::Proyecto(azure.proyectos(&c).await?)) }),
             ),
         };
         let ms = ahora_ms();
@@ -124,6 +125,9 @@ impl Deck {
                     return;
                 };
                 t.paso = r.unwrap_or_else(|e| Paso::Fallo(e.to_string()));
+                if let Paso::Fallo(e) = &t.paso {
+                    log::warn!("sprint: {e}");
+                }
                 cx.notify();
             })
             .ok();

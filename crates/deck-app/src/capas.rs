@@ -12,6 +12,7 @@ use crate::componentes::*;
 use crate::ordenes::{self, Orden};
 use crate::pestanas::carpeta;
 use crate::presentacion::{self as pr, plural};
+use crate::registro::EnFondo;
 use crate::tema::{Tema, espacio, radio, texto};
 
 const ALTO_FILA: f32 = 40.;
@@ -84,7 +85,7 @@ impl Deck {
         let g = self.gestor.clone();
         let tarea = cx
             .background_executor()
-            .spawn(async move { g.listar_sesiones() });
+            .en_fondo(async move { g.listar_sesiones() });
         cx.spawn(async move |this, cx| {
             let r = tarea.await;
             this.update(cx, |d, cx| {

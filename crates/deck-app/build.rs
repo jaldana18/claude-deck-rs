@@ -4,6 +4,9 @@
 use std::path::Path;
 
 fn main() {
+    // La interfaz se maqueta con recursión en el hilo principal, que en Windows
+    // solo tiene 1 MB de pila.
+    println!("cargo::rustc-link-arg-bins=/STACK:8388608");
     let icono = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/claude-deck.ico");
     println!("cargo::rerun-if-changed={}", icono.display());
     let v = env!("CARGO_PKG_VERSION");

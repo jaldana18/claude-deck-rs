@@ -9,6 +9,7 @@ use gpui::{prelude::*, *};
 use crate::app::{Deck, Panel, Pestana};
 use crate::componentes::*;
 use crate::presentacion::plural;
+use crate::registro::EnFondo;
 use crate::salud::{cabecera_panel, panel_lateral};
 use crate::tema::{Tema, espacio, texto};
 
@@ -36,7 +37,7 @@ impl Deck {
         let c = cwd.clone();
         let tarea = cx
             .background_executor()
-            .spawn(async move { deck_git::info(&c) });
+            .en_fondo(async move { deck_git::info(&c) });
         cx.spawn(async move |this, cx| {
             let info = tarea.await;
             this.update(cx, |d, cx| {

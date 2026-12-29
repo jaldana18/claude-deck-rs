@@ -139,11 +139,16 @@ impl EventListener for Oyente {
             Event::Bell => EventoTerminal::Campana,
             Event::ClipboardStore(_, t) => EventoTerminal::Copiar(t),
             Event::ChildExit(s) => {
-                *c.codigo.lock().unwrap() = s.code();
+                *c.codigo
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = s.code();
                 return;
             }
             Event::Exit => EventoTerminal::Terminada {
-                codigo: *c.codigo.lock().unwrap(),
+                codigo: *c
+                    .codigo
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
             },
             _ => return,
         };
@@ -313,7 +318,10 @@ impl Terminal {
     /// llamarlo cada cierto tiempo: con una TUI a pantalla completa devuelve
     /// el último volcado anterior a ella.
     pub fn volcado(&self) -> String {
-        let mut ultimo = self.volcado.lock().unwrap();
+        let mut ultimo = self
+            .volcado
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let t = self.term.lock();
         if !t.mode().contains(TermMode::ALT_SCREEN) {
             *ultimo = pantalla::volcar(&*t);

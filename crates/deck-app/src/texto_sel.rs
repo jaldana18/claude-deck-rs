@@ -5,6 +5,7 @@
 //! que se construyen, y ese orden es el del texto copiado.
 
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -379,7 +380,11 @@ impl Estado {
                     lejos(en.x, v.caja.left(), v.caja.right()),
                 )
             })
-            .min_by(|a, b| (a.1, a.2).partial_cmp(&(b.1, b.2)).unwrap())
+            .min_by(|a, b| {
+                (a.1, a.2)
+                    .partial_cmp(&(b.1, b.2))
+                    .unwrap_or(Ordering::Equal)
+            })
             .map(|(k, y, _)| (k, y))
     }
 
@@ -420,7 +425,7 @@ fn indice(v: &Visible, en: Point<Pixels>, cercano: bool) -> usize {
     }
     let en = point(
         en.x.clamp(v.caja.left(), v.caja.right().max(v.caja.left())),
-        en.y.clamp(v.caja.top(), v.caja.bottom() - px(0.5)),
+        en.y.min(v.caja.bottom() - px(0.5)).max(v.caja.top()),
     );
     let alto = v.trazo.line_height();
     let mut origen = real.origin;
@@ -1014,6 +1019,25 @@ mod tests {
         b.arrastrar(uno, dos);
         b.textos.cuadro("otra");
         assert!(!b.textos.hay());
+    }
+
+    /// El desplazamiento puede dejar a la vista menos de medio píxel de un texto.
+    #[test]
+    fn una_rendija_de_texto_no_rompe_el_arrastre() {
+        let mut cx = TestAppContext::single();
+        let mut b = montar(&mut cx, vec![F::Mio("una línea"), F::Mio("otra")]);
+        let en = b.punto(0, "línea");
+        for alto in [0.01, 0.3, 0.5, 0.7] {
+            b.cx.update(|window, _| window.refresh());
+            b.cx.run_until_parked();
+            b.bajar(en, 1, false);
+            let mut e = b.textos.0.borrow_mut();
+            e.visibles.retain(|k, _| k.0 == 0);
+            e.visibles.get_mut(&(0, 0)).unwrap().caja.size.height = px(alto);
+            drop(e);
+            assert!(b.textos.mover(en + point(px(20.), px(-40.))));
+            assert!(b.textos.mover(en + point(px(30.), px(300.))));
+        }
     }
 
     #[test]

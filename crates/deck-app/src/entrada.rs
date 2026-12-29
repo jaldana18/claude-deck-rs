@@ -11,6 +11,7 @@ use crate::app::{Busqueda, Deck, Pestana, Sugerencia};
 use crate::campo::{Campo, EventoCampo};
 use crate::componentes::*;
 use crate::presentacion::{self as pr, Fila};
+use crate::registro::EnFondo;
 use crate::tema::{Tema, radio, texto};
 
 const SUGERENCIAS_MAX: usize = 8;
@@ -68,7 +69,7 @@ impl Deck {
         };
         let tarea = cx
             .background_executor()
-            .spawn(async move { archivos_del_proyecto(&cwd) });
+            .en_fondo(async move { archivos_del_proyecto(&cwd) });
         cx.spawn(async move |this, cx| {
             let r = tarea.await;
             this.update(cx, |d, cx| {

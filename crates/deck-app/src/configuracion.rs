@@ -11,6 +11,7 @@ use crate::app::{Capa, Deck};
 use crate::capas::{marco, titulo_capa};
 use crate::componentes::*;
 use crate::pestanas::carpeta;
+use crate::registro::EnFondo;
 use crate::tema::{Tema, espacio, radio, texto};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -58,7 +59,7 @@ impl Deck {
         self.config.error = None;
         let tarea = cx
             .background_executor()
-            .spawn(async move { deck_config::escanear(&cwd) });
+            .en_fondo(async move { deck_config::escanear(&cwd) });
         cx.spawn(async move |this, cx| {
             let c = tarea.await;
             this.update(cx, |d, cx| {
@@ -77,7 +78,7 @@ impl Deck {
         if std::mem::replace(&mut self.config.ocupada, true) {
             return;
         }
-        let tarea = cx.background_executor().spawn(async move {
+        let tarea = cx.background_executor().en_fondo(async move {
             let r = aplicar(&cambio, &cwd);
             (r, deck_config::escanear(&cwd))
         });

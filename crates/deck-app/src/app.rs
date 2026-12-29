@@ -35,6 +35,7 @@ use crate::preferencias::{self, Disposicion, Preferencias};
 use crate::presentacion::{self as pr, Fila, Linea, Tipo, Vista as Vistazo};
 use crate::ramas::{self, Repositorio};
 use crate::rastreo::Rastreo;
+use crate::registro::{self, EnFondo};
 use crate::rutas::{Buscador, Referencia};
 use crate::snippets::{self, Snippet};
 use crate::sprint::Tablero;
@@ -198,6 +199,7 @@ pub struct Arranque {
     pub apartado: Option<PathBuf>,
     pub eventos: Receiver<Evento>,
     pub ordenes_bandeja: Receiver<DeBandeja>,
+    pub informe: Option<registro::Informe>,
 }
 
 /// Los de la barra lateral: solo uno abierto a la vez.
@@ -604,6 +606,10 @@ pub struct Deck {
     pub menu: Option<Menu>,
     pub ultimas: usize,
     pub aviso: Option<String>,
+    /// La sesión anterior no acabó bien.
+    pub informe: Option<registro::Informe>,
+    /// Lo último que se registró de cada sitio que enseña errores.
+    errores_vistos: HashMap<String, String>,
     pub foco: FocusHandle,
 
     pub capa: Option<Capa>,
@@ -677,7 +683,7 @@ impl Deck {
         cx: &App,
     ) -> std::io::Result<(Gestor, Option<PathBuf>, Receiver<Evento>)> {
         let ejecutor = cx.background_executor().clone();
-        let lanzar: Lanzador = Arc::new(move |f| ejecutor.spawn(f).detach());
+        let lanzar: Lanzador = Arc::new(move |f| ejecutor.en_fondo(f).detach());
         let (tx, rx) = async_channel::unbounded();
         let (gestor, apartado) = Gestor::nuevo(store, lanzar, tx)?;
         Ok((gestor, apartado, rx))
@@ -691,6 +697,7 @@ impl Deck {
             primera_vez,
             eventos,
             ordenes_bandeja,
+            informe,
         }: Arranque,
         carpeta: Option<PathBuf>,
         window: &mut Window,
@@ -775,6 +782,8 @@ impl Deck {
             version_descartada: None,
             soltadas: importar::soltadas(ajustes),
             gestor,
+            informe,
+            errores_vistos: HashMap::new(),
         };
 
         for p in &estado.pestanas {
@@ -866,6 +875,29 @@ impl Deck {
         .detach();
     }
 
+    /// Todo error que se enseña queda también en el registro, una vez.
+    pub fn registrar_errores(&mut self) {
+        let sesion = "La sesión terminó: ";
+        let mut ahora: HashMap<String, String> = self
+            .pestanas
+            .iter()
+            .filter_map(|p| {
+                let e = p.error.as_ref().filter(|e| !e.starts_with(sesion))?;
+                Some((format!("sesión {}", p.id), e.clone()))
+            })
+            .collect();
+        ahora.extend(self.aviso.clone().map(|e| ("aviso".into(), e)));
+        ahora.extend((self.config.error.clone()).map(|e| ("configuración".into(), e)));
+        let git = self.repositorio.as_ref().and_then(|r| r.info.error.clone());
+        ahora.extend(git.map(|e| ("git".into(), e)));
+        for (donde, e) in &ahora {
+            if self.errores_vistos.get(donde) != Some(e) {
+                log::warn!("{donde}: {e}");
+            }
+        }
+        self.errores_vistos = ahora;
+    }
+
     /// Los relojes de lo que está en curso avanzan cada segundo.
     fn latir(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
@@ -873,6 +905,13 @@ impl Deck {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let r = this.update(cx, |d, cx| {
+                    if registro::fallos_de_fondo() > 0 {
+                        d.aviso = Some(
+                            "Falló una tarea interna y quedó en el registro. Si algo no termina, repítelo"
+                                .into(),
+                        );
+                        cx.notify();
+                    }
                     d.envejecer_avisos(Duration::from_secs(1), cx);
                     latidos += 1;
                     if latidos.is_multiple_of(ramas::REFRESCO) && d.ventana_activa {
@@ -934,12 +973,24 @@ impl Deck {
                 p.comandos = comandos(&catalogo);
             }
             Evento::Error { mensaje, .. } => p.error = Some(mensaje),
-            Evento::Terminada { .. } if p.reabrir => {
+            Evento::Terminada { codigo, .. } if p.reabrir => {
+                log::info!("sesión {id}: el CLI salió con código {codigo:?} para reiniciarse");
                 p.reabrir = false;
                 self.relanzar = Some(id);
             }
             Evento::Terminada { codigo, stderr, .. } => {
                 p.parada = true;
+                let nivel = if codigo == Some(0) || p.detenida {
+                    log::Level::Info
+                } else {
+                    log::Level::Error
+                };
+                // Sin su stderr, que puede citar la conversación.
+                log::log!(
+                    nivel,
+                    "sesión {id}: el CLI salió con código {codigo:?} y {} bytes de error",
+                    stderr.len()
+                );
                 // Tras un turno interrumpido el CLI sale con código 1 sin que
                 // haya fallado nada.
                 if codigo != Some(0) && !p.detenida {
@@ -968,7 +1019,10 @@ impl Deck {
         if let Some(p) = self.pestanas.iter_mut().find(|p| p.id == id) {
             p.respaldo_lanzado = p.respaldo.clone();
             match r {
-                Ok(s) => p.conectar(s),
+                Ok(s) => {
+                    log::info!("sesión {id} abierta en {}", p.cwd.display());
+                    p.conectar(s)
+                }
                 Err(e) => {
                     p.parada = true;
                     p.error = Some(e.to_string());
@@ -1231,7 +1285,7 @@ impl Deck {
         let gestor = self.gestor.clone();
         let tarea = cx
             .background_executor()
-            .spawn(async move { gestor.abrir(g) });
+            .en_fondo(async move { gestor.abrir(g) });
         cx.spawn(async move |this, cx| {
             let r = tarea.await;
             this.update(cx, |d, cx| {
@@ -1294,6 +1348,7 @@ impl Deck {
             }
             self.cerradas.push(g);
         }
+        log::info!("sesión {} cerrada por el usuario", p.id);
         if let Err(e) = self.gestor.cerrar(&p.id) {
             self.aviso = Some(e.to_string());
         }
@@ -1330,6 +1385,7 @@ impl Deck {
     /// Al salir se cierra la entrada de cada CLI para que termine por su
     /// cuenta y deje el transcript completo.
     pub fn despedir(&mut self, cx: &mut Context<Self>) {
+        log::info!("se cierra la app");
         self.guardar_historiales(true, cx);
         self.soltar_todas();
         bandeja::activar(false);
@@ -1692,7 +1748,7 @@ impl Deck {
             let pedida = ruta.clone();
             let tarea = cx
                 .background_executor()
-                .spawn(async move { leer_archivo(&ruta) });
+                .en_fondo(async move { leer_archivo(&ruta) });
             cx.spawn(async move |this, cx| {
                 let r = tarea.await;
                 this.update(cx, |d, cx| {

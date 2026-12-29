@@ -22,6 +22,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use crate::app::{Deck, Menu};
 use crate::capas::{marco, titulo_capa};
 use crate::componentes::*;
+use crate::registro::EnFondo;
 use crate::rutas::Referencia;
 use crate::tema::{Tema, espacio, radio, texto};
 
@@ -573,7 +574,7 @@ impl Deck {
         let aso = self.asociaciones.clone();
         let tarea = cx
             .background_executor()
-            .spawn(async move { abrir(&r, como, &aso) });
+            .en_fondo(async move { abrir(&r, como, &aso) });
         cx.spawn(async move |this, cx| {
             if let Err(e) = tarea.await {
                 this.update(cx, |d, cx| {

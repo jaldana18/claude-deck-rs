@@ -88,7 +88,7 @@ async fn leer<R: AsyncRead + Unpin>(conexion: Conexion, lectura: R, tx: Sender<M
                     .interno
                     .pendientes
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .remove(&r.request_id);
                 if let Some(p) = pendiente {
                     let _ = p.try_send(r.resultado);
@@ -113,7 +113,12 @@ async fn leer<R: AsyncRead + Unpin>(conexion: Conexion, lectura: R, tx: Sender<M
     }
     conexion.interno.cerrada.store(true, Ordering::SeqCst);
     // Soltar los emisores despierta a quien espera una respuesta con error.
-    conexion.interno.pendientes.lock().unwrap().clear();
+    conexion
+        .interno
+        .pendientes
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
 }
 
 impl Conexion {
@@ -147,16 +152,24 @@ impl Conexion {
         self.interno
             .pendientes
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(request_id.clone(), tx);
         // El lector marca `cerrada` antes de vaciar los pendientes: si se cerró
         // justo después de la comprobación de arriba, nadie soltaría este.
         if self.esta_cerrada() {
-            self.interno.pendientes.lock().unwrap().remove(&request_id);
+            self.interno
+                .pendientes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&request_id);
             return Err(Error::Cerrada);
         }
         if let Err(e) = self.escribir(&sobre_peticion(&request_id, &peticion)).await {
-            self.interno.pendientes.lock().unwrap().remove(&request_id);
+            self.interno
+                .pendientes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&request_id);
             return Err(e);
         }
         match rx.recv().await {

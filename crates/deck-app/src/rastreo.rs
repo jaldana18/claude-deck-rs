@@ -20,6 +20,7 @@ use serde_json::Value;
 
 use crate::app::{Capa, Deck};
 use crate::presentacion as pr;
+use crate::registro::EnFondo;
 
 pub const MINIMO: usize = 3;
 const MAXIMO: usize = 40;
@@ -87,7 +88,7 @@ impl Deck {
         let (tx, rx) = async_channel::unbounded();
         let espera = cx.background_executor().timer(PAUSA);
         cx.background_executor()
-            .spawn(async move {
+            .en_fondo(async move {
                 espera.await;
                 let sigue = || turno.load(Ordering::Relaxed) == mio;
                 let mut hallados = 0;

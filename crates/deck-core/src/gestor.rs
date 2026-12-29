@@ -2,6 +2,7 @@
 //! persiste el estado y resucita las pestañas al arrancar con `--resume`.
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -23,6 +24,8 @@ pub enum ErrorGestor {
     Store(#[from] std::io::Error),
     #[error("es una pestaña de terminal: se abre con deck-pty")]
     ModoNoSoportado,
+    #[error("fallo interno al abrir la sesión; el detalle quedó en el registro")]
+    Interno,
 }
 
 #[derive(Clone)]
@@ -66,31 +69,56 @@ impl Gestor {
     }
 
     pub fn estado(&self) -> EstadoDeck {
-        self.interno.estado.lock().unwrap().clone()
+        self.interno
+            .estado
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub fn sesion(&self, pestana: &str) -> Option<Sesion> {
-        self.interno.sesiones.lock().unwrap().get(pestana).cloned()
+        self.interno
+            .sesiones
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(pestana)
+            .cloned()
     }
 
     /// Cambia el estado persistido (workspaces, preferencias, ajustes de la UI)
     /// y lo guarda.
     pub fn modificar(&self, f: impl FnOnce(&mut EstadoDeck)) -> Result<(), ErrorGestor> {
-        let mut estado = self.interno.estado.lock().unwrap();
+        let mut estado = self
+            .interno
+            .estado
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         f(&mut estado);
         Ok(self.interno.store.guardar(&estado)?)
     }
 
     /// Abre (o devuelve, si ya está abierta) la sesión de una pestaña. Si la
     /// pestaña trae `claude_session_id`, la retoma y repinta su historial.
-    pub fn abrir(&self, mut pestana: PestanaGuardada) -> Result<Sesion, ErrorGestor> {
+    /// Lee un transcript que puede traer cualquier cosa: un panic ahí deja esa
+    /// pestaña con un error en lugar de cargando para siempre.
+    pub fn abrir(&self, pestana: PestanaGuardada) -> Result<Sesion, ErrorGestor> {
+        std::panic::catch_unwind(AssertUnwindSafe(|| self.abrir_sesion(pestana)))
+            .unwrap_or(Err(ErrorGestor::Interno))
+    }
+
+    fn abrir_sesion(&self, mut pestana: PestanaGuardada) -> Result<Sesion, ErrorGestor> {
         if let Some(s) = self.sesion(&pestana.id) {
             return Ok(s);
         }
         if pestana.modo != ModoPestana::Agentes {
             return Err(ErrorGestor::ModoNoSoportado);
         }
-        let prefs = self.interno.estado.lock().unwrap().prefs(&pestana.cwd);
+        let prefs = self
+            .interno
+            .estado
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .prefs(&pestana.cwd);
 
         let mut actividad = Actividad::new();
         if let Some(id) = &pestana.claude_session_id {
@@ -114,7 +142,7 @@ impl Gestor {
         self.interno
             .sesiones
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(pestana.id.clone(), sesion.clone());
         self.modificar(|e| match e.pestana_mut(&pestana.id) {
             // Lo demás pudo cambiar desde que se copió: manda lo guardado.
@@ -153,7 +181,7 @@ impl Gestor {
         self.interno
             .estado
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pestanas
             .iter()
             .find(|p| p.claude_session_id.as_deref() == Some(session_id))
@@ -170,7 +198,11 @@ impl Gestor {
     }
 
     fn marcar_pestanas(&self, sesiones: &mut [SesionEnDisco]) {
-        let estado = self.interno.estado.lock().unwrap();
+        let estado = self
+            .interno
+            .estado
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for s in sesiones {
             let Some(p) = estado
                 .pestanas
@@ -203,7 +235,13 @@ impl Gestor {
 
     /// Cierra la sesión y olvida la pestaña.
     pub fn cerrar(&self, pestana: &str) -> Result<(), ErrorGestor> {
-        if let Some(s) = self.interno.sesiones.lock().unwrap().remove(pestana) {
+        if let Some(s) = self
+            .interno
+            .sesiones
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(pestana)
+        {
             s.enviar(Comando::Cerrar);
         }
         self.modificar(|e| {
@@ -225,7 +263,11 @@ impl Gestor {
                     self.anotar_modo(pestana);
                 }
                 Evento::Terminada { pestana, .. } => {
-                    self.interno.sesiones.lock().unwrap().remove(pestana);
+                    self.interno
+                        .sesiones
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove(pestana);
                 }
                 _ => {}
             }

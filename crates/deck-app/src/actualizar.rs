@@ -15,6 +15,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use crate::app::{Deck, Pestana};
 use crate::componentes::*;
 use crate::presentacion::{fecha_completa, plural};
+use crate::registro::EnFondo;
 use crate::tema::{Tema, fuente};
 use crate::ventana::franja_aviso;
 
@@ -277,7 +278,7 @@ impl Deck {
         if matches!(self.actualizacion, Actualizacion::Descargando(_)) {
             return;
         }
-        let tarea = cx.background_executor().spawn(async { consultar() });
+        let tarea = cx.background_executor().en_fondo(async { consultar() });
         cx.spawn(async move |this, cx| {
             let r = tarea.await;
             this.update(cx, |d, cx| {
@@ -313,7 +314,7 @@ impl Deck {
         self.actualizacion = Actualizacion::Descargando(n.clone());
         cx.notify();
         let de_vuelta = n.clone();
-        let tarea = cx.background_executor().spawn(async move {
+        let tarea = cx.background_executor().en_fondo(async move {
             let ruta = descargar(&n)?;
             Command::new(ruta).args(["/S", "--force-run"]).spawn()?;
             io::Result::Ok(())

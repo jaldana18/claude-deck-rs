@@ -84,6 +84,7 @@ impl VistaTerminal {
             Ok(t) => self.term = Some(t),
             Err(e) => {
                 self.term = None;
+                log::error!("consola {}: {e}", self.id);
                 self.error = Some(e.to_string());
                 return cx.notify();
             }
