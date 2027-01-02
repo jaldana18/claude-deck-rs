@@ -172,8 +172,10 @@ impl Deck {
             }
         }
         let mut anterior = "";
-        for x in ordenes::TABLA.iter().filter(|x| {
+        let con_editor = self.actual().is_some_and(|p| p.documento.is_some());
+        for x in ordenes::todas().filter(|x| {
             let sobra = match x.orden {
+                Orden::Editor(_) => !con_editor,
                 Orden::Paleta | Orden::Cerrar => true,
                 Orden::Pestana(_) => q.is_empty(),
                 _ => false,
@@ -437,8 +439,7 @@ impl Deck {
         match f {
             FilaCapa::Grupo(..) => unreachable!(),
             FilaCapa::Orden(o) => {
-                let titulo = ordenes::TABLA
-                    .iter()
+                let titulo = ordenes::todas()
                     .find(|x| x.orden == *o)
                     .map_or("", |x| x.titulo);
                 let valor = match o {
@@ -603,7 +604,7 @@ impl Deck {
         let mut columnas =
             [div(), div()].map(|d| d.flex_1().min_w_0().flex().flex_col().pb(espacio::E6));
         let mut anterior = "";
-        for x in ordenes::TABLA.iter().filter(|x| !x.teclas.is_empty()) {
+        for x in ordenes::todas().filter(|x| !x.teclas.is_empty()) {
             // Las nueve posiciones se resumen en una línea.
             let (titulo, teclas) = match x.orden {
                 Orden::Pestana(0) => ("Ir a la pestaña 1 a 8".into(), vec!["Ctrl 1…8".into()]),
@@ -623,6 +624,11 @@ impl Deck {
         let [a, b] = columnas;
         let a = a.child(seccion("En el campo de mensaje")).children(
             ordenes::DEL_CAMPO
+                .iter()
+                .map(|(n, k)| linea((*n).into(), vec![(*k).into()])),
+        );
+        let b = b.children(
+            ordenes::GESTOS_DEL_EDITOR
                 .iter()
                 .map(|(n, k)| linea((*n).into(), vec![(*k).into()])),
         );

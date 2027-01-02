@@ -76,7 +76,13 @@ const ELEGIBLES: [(Accion, &str); 5] = [
 ];
 
 const DE_SERIE: [(&str, Accion, &[&str]); 8] = [
-    ("Documentos", Accion::Aqui, &["md", "markdown", "txt"]),
+    (
+        "Documentos",
+        Accion::Aqui,
+        &[
+            "md", "markdown", "txt", "json", "jsonc", "yaml", "yml", "toml", "env",
+        ],
+    ),
     (
         "Código",
         Accion::VsCode,
@@ -130,16 +136,10 @@ const DE_SERIE: [(&str, Accion, &[&str]); 8] = [
         &[
             "mdx",
             "log",
-            "json",
-            "jsonc",
             "jsonl",
-            "yaml",
-            "yml",
-            "toml",
             "ini",
             "cfg",
             "conf",
-            "env",
             "xml",
             "lock",
             "diff",
@@ -322,7 +322,7 @@ fn de_serie(tipo: &str) -> Option<Accion> {
 
 /// La extensión, o el nombre de los archivos que se conocen por él. Vacío: no
 /// tiene.
-fn tipo_de(ruta: &Path) -> String {
+pub fn tipo_de(ruta: &Path) -> String {
     let nombre = ruta
         .file_name()
         .unwrap_or_default()
@@ -856,13 +856,8 @@ mod tests {
             "a.tsx",
             "a.js",
             "a.py",
-            "a.json",
-            "a.yaml",
-            "a.toml",
+            "a.jsonl",
             "a.mdx",
-            ".env",
-            ".env.local",
-            ".env.production",
             "a.sql",
             "a.css",
             "a.html",
@@ -875,7 +870,16 @@ mod tests {
         ] {
             assert_eq!(con(n, &a, true), Accion::VsCode, "{n}");
         }
-        for n in ["a.md", "A.MARKDOWN", "a.txt"] {
+        for n in [
+            "a.md",
+            "A.MARKDOWN",
+            "a.txt",
+            "package.json",
+            "a.yaml",
+            "a.toml",
+            ".env",
+            ".env.local",
+        ] {
             assert_eq!(con(n, &a, true), Accion::Aqui, "{n}");
         }
         assert_eq!(con("a.pdf", &a, false), Accion::Navegador);

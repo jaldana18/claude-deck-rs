@@ -311,31 +311,53 @@ impl Deck {
             return;
         };
         let n = n.clone();
+        if self.falta_guardar(cx) {
+            return;
+        }
         self.actualizacion = Actualizacion::Descargando(n.clone());
         cx.notify();
         let de_vuelta = n.clone();
-        let tarea = cx.background_executor().en_fondo(async move {
-            let ruta = descargar(&n)?;
-            Command::new(ruta).args(["/S", "--force-run"]).spawn()?;
-            io::Result::Ok(())
-        });
+        let tarea = cx
+            .background_executor()
+            .en_fondo(async move { descargar(&n) });
         cx.spawn(async move |this, cx| {
             let r = tarea.await;
-            this.update(cx, |d, cx| match r {
-                // El instalador espera a que esta app se cierre.
-                Ok(()) => {
-                    d.despedir(cx);
-                    cx.quit()
-                }
-                Err(e) => {
-                    d.aviso = Some(format!("No se pudo actualizar: {e}"));
+            this.update(cx, |d, cx| {
+                // El instalador espera a que esta app se cierre, así que no se
+                // lanza hasta que pueda cerrarse.
+                if r.is_ok() && d.falta_guardar(cx) {
                     d.actualizacion = Actualizacion::Disponible(de_vuelta);
-                    cx.notify();
+                    return;
+                }
+                let lanzado = r.and_then(|ruta| {
+                    let mut c = Command::new(ruta);
+                    c.args(["/S", "--force-run"]).spawn().map(drop)
+                });
+                match lanzado {
+                    Ok(()) => {
+                        d.despedir(cx);
+                        cx.quit()
+                    }
+                    Err(e) => {
+                        d.aviso = Some(format!("No se pudo actualizar: {e}"));
+                        d.actualizacion = Actualizacion::Disponible(de_vuelta);
+                        cx.notify();
+                    }
                 }
             })
             .ok();
         })
         .detach();
+    }
+
+    fn falta_guardar(&mut self, cx: &mut Context<Self>) -> bool {
+        let falta = !self.sin_guardar(cx).is_empty();
+        if falta {
+            self.aviso =
+                Some("Guarda los documentos con cambios y vuelve a pulsar Actualizar".into());
+            cx.notify();
+        }
+        falta
     }
 
     pub fn franja_actualizacion(&self, t: &Tema, cx: &mut Context<Self>) -> Option<Div> {

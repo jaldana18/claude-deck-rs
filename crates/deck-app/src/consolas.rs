@@ -218,7 +218,7 @@ impl Deck {
             return;
         };
         let i = self.activa;
-        self.cerrar_pestana(i, window, cx);
+        self.cerrar_pestana_ya(i, window, cx);
         // No la cerró el usuario: «Reabrir» no debe traerla.
         self.cerradas.pop();
         g.modo = match g.modo {

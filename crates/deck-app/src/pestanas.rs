@@ -723,9 +723,18 @@ impl Deck {
                 d.child(
                     opcion("m-otras", "Cerrar las demás", "").on_click(cx.listener(
                         move |d, _, w, cx| {
-                            for k in (0..d.pestanas.len()).rev().filter(|k| *k != i) {
-                                d.cerrar_pestana(k, w, cx);
-                            }
+                            let (ids, documentos): (Vec<_>, Vec<_>) = (d.pestanas.iter())
+                                .enumerate()
+                                .filter(|(k, _)| *k != i)
+                                .map(|(_, p)| (p.id.clone(), p.documentos.clone()))
+                                .unzip();
+                            d.antes_de_cerrar(documentos.concat(), w, cx, move |d, w, cx| {
+                                for k in (0..d.pestanas.len()).rev() {
+                                    if ids.contains(&d.pestanas[k].id) {
+                                        d.cerrar_pestana_ya(k, w, cx);
+                                    }
+                                }
+                            });
                         },
                     )),
                 )

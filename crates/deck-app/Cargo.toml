@@ -17,7 +17,11 @@ deck-sprint = { path = "../deck-sprint" }
 claude-protocol = { path = "../claude-protocol" }
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
+# Solo el motor de edición (`gpui_base::input`); no trae estilos propios.
+gpui-base = { version = "=1.2.0", default-features = false, features = ["gpui-pre"] }
+similar = "2"
 pulldown-cmark = { version = "0.13", default-features = false }
+serde.workspace = true
 serde_json.workspace = true
 async-channel.workspace = true
 futures-lite.workspace = true
@@ -31,6 +35,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Kernel",

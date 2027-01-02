@@ -24,6 +24,7 @@ mod consolas;
 mod conversacion;
 mod detalle;
 mod documento;
+mod edicion;
 mod entrada;
 mod flujo;
 mod global;
@@ -123,13 +124,19 @@ fn iniciar(
     .detach();
     recursos::cargar_fuentes(cx)?;
     cx.set_reduce_motion(!animaciones_de_windows());
+    // Con las mismas teclas y el mismo foco gana lo último: primero el motor
+    // del editor, luego la ventana y al final lo que el editor le quita.
+    gpui_base::init(cx);
     cx.bind_keys(campo::atajos());
-    cx.bind_keys(documento::atajos());
     cx.bind_keys(ordenes::atajos());
+    let del_visor = documento::atajos(cx);
+    cx.bind_keys(del_visor);
 
     let almacen = std::sync::Arc::new(Store::en(store.dir())?);
     let (gestor, apartado, eventos) = Deck::crear_gestor(store, cx)?;
-    cx.set_global(app::tema_de(&gestor.estado().ajustes));
+    let tema = app::tema_de(&gestor.estado().ajustes);
+    edicion::vestir(&tema, cx);
+    cx.set_global(tema);
     cx.set_global(texto_sel::Textos::default());
 
     // Para pruebas: la ventana se queda detrás de todo y no toma el foco.
@@ -168,7 +175,9 @@ fn iniciar(
             )
         });
         let d = deck.clone();
-        window.on_window_should_close(cx, move |_, cx| d.update(cx, |d, cx| d.cerrar_ventana(cx)));
+        window.on_window_should_close(cx, move |window, cx| {
+            d.update(cx, |d, cx| d.cerrar_ventana(window, cx))
+        });
         deck
     });
     cx.spawn(async move |cx| match ventana.await {

@@ -659,6 +659,8 @@ pub struct Deck {
     pub horas_antiguos: u64,
     /// Dónde quedó pintado el indicador de la pestaña activa.
     pub indicador: std::cell::Cell<Option<f32>>,
+    /// Hay una pregunta a la vista sobre documentos sin guardar.
+    pub preguntando: bool,
     pub cerradas: Vec<PestanaGuardada>,
     pub renombrando: Option<Renombrando>,
     /// Las pestañas nuevas empiezan en «Solo chat».
@@ -792,6 +794,7 @@ impl Deck {
             primera: Default::default(),
             horas_antiguos: prefs.horas_antiguos,
             indicador: Default::default(),
+            preguntando: false,
             cerradas: Vec::new(),
             renombrando: None,
             solo_chat_nuevas: prefs.solo_chat_nuevas,
@@ -836,13 +839,15 @@ impl Deck {
             cx.notify();
         })
         .detach();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             while let Ok(o) = ordenes_bandeja.recv().await {
-                let r = this.update(cx, |d, cx| match o {
+                let r = this.update_in(cx, |d, window, cx| match o {
                     DeBandeja::Mostrar => bandeja::mostrar(d.hwnd),
                     DeBandeja::Salir => {
-                        d.despedir(cx);
-                        cx.quit()
+                        if !d.sin_guardar(cx).is_empty() {
+                            bandeja::mostrar(d.hwnd);
+                        }
+                        d.salir(window, cx)
                     }
                 });
                 if r.is_err() {
@@ -1351,6 +1356,19 @@ impl Deck {
     }
 
     pub fn cerrar_pestana(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = self.pestanas.get(i) else {
+            return;
+        };
+        let (id, documentos) = (p.id.clone(), p.documentos.clone());
+        self.antes_de_cerrar(documentos, window, cx, move |d, window, cx| {
+            if let Some(i) = d.pestanas.iter().position(|p| p.id == id) {
+                d.cerrar_pestana_ya(i, window, cx);
+            }
+        });
+    }
+
+    /// Sin preguntar por los documentos con cambios.
+    pub fn cerrar_pestana_ya(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         if i >= self.pestanas.len() {
             return;
         }
@@ -1386,8 +1404,12 @@ impl Deck {
     }
 
     /// Con el modo bandeja, cerrar la ventana solo la esconde.
-    pub fn cerrar_ventana(&mut self, cx: &mut Context<Self>) -> bool {
+    pub fn cerrar_ventana(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !bandeja::activa() {
+            if !self.sin_guardar(cx).is_empty() {
+                self.salir(window, cx);
+                return false;
+            }
             self.despedir(cx);
             return true;
         }
@@ -1402,6 +1424,15 @@ impl Deck {
             );
         }
         false
+    }
+
+    /// Cierra la app, tras preguntar por los documentos con cambios.
+    pub fn salir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let documentos = self.sin_guardar(cx);
+        self.antes_de_cerrar(documentos, window, cx, |d, _, cx| {
+            d.despedir(cx);
+            cx.quit()
+        });
     }
 
     /// Al salir se cierra la entrada de cada CLI para que termine por su
@@ -1811,6 +1842,7 @@ impl Deck {
         } else {
             Tema::oscuro()
         };
+        crate::edicion::vestir(&t, cx);
         cx.set_global(t);
         self.ajustar(
             preferencias::TEMA,
@@ -1865,7 +1897,7 @@ impl Deck {
             return self.enfocar(window, cx);
         }
         if let Some(d) = self.documento_enfocado(window, cx) {
-            if !d.update(cx, |d, cx| d.cerrar_busqueda(window, cx)) {
+            if !d.update(cx, |d, cx| d.escapar(window, cx)) {
                 self.enfocar(window, cx);
             }
             return;
