@@ -9,6 +9,7 @@ use gpui::{prelude::*, *};
 
 use crate::abrir::Como;
 use crate::app::{Deck, Pestana, ahora_ms};
+use crate::barra::Desplazable as _;
 use crate::componentes::*;
 use crate::flujo::{nombre_archivo, puede_ver_archivo};
 use crate::presentacion::{self as pr, Tipo};
@@ -171,9 +172,9 @@ impl Deck {
                 .px(px(18.))
                 .child(self.selector_vista(p, t, cx)),
         )
-        .child(tira)
+        .child(tira.con_barra())
         .child(self.cabecera_agente(p, a, g, &lista, pos, ahora, t, cx))
-        .child(linea)
+        .child(linea.con_barra())
         .children(self.archivos_cambiados(a, g, t, cx))
     }
 
@@ -572,7 +573,8 @@ impl Deck {
                     .max_h(px(160.))
                     .rounded(px(0.))
                     .border_b_1()
-                    .border_color(t.codigo_borde),
+                    .border_color(t.codigo_borde)
+                    .con_barra(),
                     t,
                     cx,
                 ));
@@ -717,7 +719,8 @@ fn salida_oscura(c: &Tarjeta, texto: &str, ultima: bool, t: &Tema, cx: &App) -> 
     .max_h(px(220.))
     .rounded(px(0.))
     .when(ultima, |d| d.rounded_b(px(7.)))
-    .text_color(rgb(codigo::TEXTO));
+    .text_color(rgb(codigo::TEXTO))
+    .con_barra();
     copiable(
         format!("copiar-salida-{}", c.id),
         texto.to_owned(),

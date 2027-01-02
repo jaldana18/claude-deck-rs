@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use gpui::{prelude::*, *};
 
+use crate::barra::lista_con_barra;
 use crate::presentacion::{Linea, Signo, Tipo};
 use crate::tema::{Estado, Tema, codigo, fuente};
 use crate::texto_sel::{LINEA, PARRAFO, pieza};
@@ -278,7 +279,7 @@ fn caja_codigo(t: &Tema) -> Div {
 }
 
 /// Diff o archivo completo; solo se pintan las filas visibles.
-pub fn bloque_diff(id: impl Into<ElementId>, lineas: Rc<Vec<Linea>>, t: &Tema) -> Div {
+pub fn bloque_diff(id: impl Into<ElementId> + 'static, lineas: Rc<Vec<Linea>>, t: &Tema) -> Div {
     let mas_ancha = lineas
         .iter()
         .enumerate()
@@ -286,15 +287,21 @@ pub fn bloque_diff(id: impl Into<ElementId>, lineas: Rc<Vec<Linea>>, t: &Tema) -
         .map(|(i, _)| i);
     let n = lineas.len();
     let t = *t;
-    caja_codigo(&t).rounded(px(7.)).child(
-        uniform_list(id, n, move |r, _, cx| {
-            r.map(|i| fila_diff(&lineas[i], i == 0, &t, cx))
-                .collect::<Vec<_>>()
-        })
-        .with_width_from_item(mas_ancha)
-        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-        .size_full(),
-    )
+    let id = id.into();
+    caja_codigo(&t).rounded(px(7.)).child(lista_con_barra(
+        ElementId::from((id.clone(), "barra")),
+        move |mango| {
+            uniform_list(id, n, move |r, _, cx| {
+                r.map(|i| fila_diff(&lineas[i], i == 0, &t, cx))
+                    .collect::<Vec<_>>()
+            })
+            .with_width_from_item(mas_ancha)
+            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+            .track_scroll(mango)
+            .size_full()
+            .into_any_element()
+        },
+    ))
 }
 
 pub fn diff_corto(lineas: &[Linea], max: usize, t: &Tema, cx: &App) -> Div {

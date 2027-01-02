@@ -8,6 +8,7 @@ use deck_core::{Comando, OrigenTitulo, SesionEnDisco};
 use gpui::{prelude::*, *};
 
 use crate::app::{AUTOCOMPACTAR, Capa, Deck, ahora_ms};
+use crate::barra::{Desplazable as _, con_barra};
 use crate::componentes::*;
 use crate::ordenes::{self, Orden};
 use crate::pestanas::carpeta;
@@ -348,7 +349,7 @@ impl Deck {
                     .child(vacio)
                     .into_any_element()
             } else {
-                uniform_list(
+                let filas = uniform_list(
                     "filas-capa",
                     n,
                     cx.processor(move |d: &mut Deck, r: std::ops::Range<usize>, _, cx| {
@@ -363,8 +364,8 @@ impl Deck {
                     460.
                 })))
                 .mx(espacio::E2)
-                .my(espacio::E2)
-                .into_any_element()
+                .my(espacio::E2);
+                con_barra("barra-capa", self.lista_capa.clone(), filas).into_any_element()
             })
             .child(
                 div()
@@ -645,7 +646,8 @@ impl Deck {
                     .flex()
                     .gap(px(40.))
                     .child(a)
-                    .child(b),
+                    .child(b)
+                    .con_barra(),
             )
     }
 

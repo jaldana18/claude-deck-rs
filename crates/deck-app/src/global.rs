@@ -4,6 +4,7 @@ use deck_core::{Actividad, Agente, PRINCIPAL};
 use gpui::{prelude::*, *};
 
 use crate::app::{Deck, Pestana, ahora_ms};
+use crate::barra::Desplazable as _;
 use crate::componentes::*;
 use crate::presentacion as pr;
 use crate::tema::{Estado, Tema};
@@ -234,7 +235,7 @@ impl Deck {
                     .child(self.selector_vista(p, t, cx))
                     .child(div().flex_1().min_w_0().child(filtros)),
             )
-            .child(cuerpo)
+            .child(cuerpo.con_barra())
     }
 
     fn celda(

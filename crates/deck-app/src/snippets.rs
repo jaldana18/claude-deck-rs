@@ -7,6 +7,7 @@ use gpui::{prelude::*, *};
 use serde_json::{Value, json};
 
 use crate::app::{Capa, Deck, ahora_ms};
+use crate::barra::Desplazable as _;
 use crate::campo::{Campo, EventoCampo};
 use crate::capas::{marco, titulo_capa};
 use crate::componentes::*;
@@ -396,7 +397,7 @@ impl Deck {
                         .flex()
                         .border_t_1()
                         .border_color(t.borde_suave)
-                        .child(lista)
+                        .child(lista.con_barra())
                         .child(formulario),
                 ),
         )

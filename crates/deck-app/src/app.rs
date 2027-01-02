@@ -23,6 +23,7 @@ use crate::abrir::Asociaciones;
 use crate::actualizar::Actualizacion;
 use crate::avisos::Aviso;
 use crate::bandeja::{self, DeBandeja};
+use crate::barra::{Carril, Marca, alto_de};
 use crate::campo::{Campo, EventoCampo};
 use crate::capas::FilaCapa;
 use crate::configuracion::Configuracion;
@@ -278,6 +279,7 @@ pub struct Pestana {
     vistos: Vistos,
     pub filas: Vec<Fila>,
     pub lista: ListState,
+    pub carril: Carril,
     pub md: HashMap<usize, Rc<Vec<markdown::Bloque>>>,
     /// Archivos cambiados por cada turno terminado y cuáles están desplegados.
     pub cambios: HashMap<usize, Rc<Vec<pr::CambioArchivo>>>,
@@ -386,6 +388,7 @@ impl Pestana {
             modo_pestana: g.modo,
             vistos: Vistos::default(),
             filas: Vec::new(),
+            carril: Carril::nuevo(&lista, true),
             lista,
             md: HashMap::new(),
             cambios: HashMap::new(),
@@ -548,6 +551,21 @@ impl Pestana {
             self.filas_cambiadas.set(Some(antes.min(iguales)));
         }
         self.filas = nuevas;
+        let mut pesos = self.carril.pesos();
+        pesos.recortar(iguales);
+        for f in &self.filas[iguales..] {
+            pesos.poner(alto_estimado(f, a));
+        }
+        pesos.poner(alto_en_curso(a));
+    }
+
+    /// Dónde están los mensajes del usuario.
+    pub fn marcas_del_carril(&self, color: Hsla) -> Vec<Marca> {
+        let pesos = self.carril.pesos();
+        (self.filas.iter().enumerate())
+            .filter(|(_, f)| matches!(f, Fila::Usuario(_)))
+            .map(|(i, _)| (pesos.marca(i), color))
+            .collect()
     }
 
     fn aplicar(&mut self, cambios: &[Cambio]) {
@@ -577,6 +595,9 @@ impl Pestana {
         } else {
             let n = self.filas.len();
             self.lista.remeasure_items(n..n + 1);
+            let mut pesos = self.carril.pesos();
+            pesos.recortar(n);
+            pesos.poner(alto_en_curso(&a));
         }
         // Una llamada cambia de alto al fallar, al plegarse su grupo o al salir
         // de la memoria, y eso solo le pasa a las recientes.
@@ -599,6 +620,28 @@ impl Pestana {
                 self.lista.remeasure_items(i..i + 1);
             }
         }
+    }
+}
+
+fn alto_estimado(f: &Fila, a: &Actividad) -> f32 {
+    match f {
+        Fila::Usuario(i) | Fila::Texto(i) => match a.linea.get(*i) {
+            Some(
+                deck_core::Entrada::Usuario { texto, .. } | deck_core::Entrada::Texto { texto, .. },
+            ) => alto_de(texto),
+            _ => 30.,
+        },
+        Fila::Agentes(v) => 20. + 50. * v.len() as f32,
+        _ => 36.,
+    }
+}
+
+/// La última fila: lo que se está escribiendo.
+fn alto_en_curso(a: &Actividad) -> f32 {
+    match a.en_curso.get(PRINCIPAL) {
+        Some(s) if a.ocupado => alto_de(s),
+        _ if a.ocupado => 36.,
+        _ => 1.,
     }
 }
 

@@ -8,6 +8,7 @@ use deck_core::{Actividad, Agente, EstadoTarjeta, PRINCIPAL, Tarjeta};
 use gpui::{prelude::*, *};
 
 use crate::app::{Deck, Pestana, Seleccion, Visor, ahora_ms};
+use crate::barra::Desplazable as _;
 use crate::componentes::*;
 use crate::preferencias::{ZOOM_MAX, ZOOM_MIN};
 use crate::presentacion::{self as pr, Tipo};
@@ -473,7 +474,7 @@ impl Deck {
                             .h(px(d.alto * z))
                             .child(pintar_aristas(aristas, z, t.fondo))
                             .children(nodos),
-                    ),
+                    ).con_barra().en_los_dos_ejes(),
             )
             .child(
                 div()
@@ -1026,7 +1027,7 @@ impl Deck {
                                     }))
                                     .relative(),
                             )
-                            .child(columna),
+                            .child(columna.con_barra()),
                     ),
             )
             .child(
@@ -1142,7 +1143,8 @@ impl Deck {
                     .max_h(px(260.))
                     .overflow_y_scroll()
                     .rounded(px(6.))
-                    .child(diff_corto(&l, 80, t, cx)),
+                    .child(diff_corto(&l, 80, t, cx))
+                    .con_barra(),
             ),
             None => caja.child(entrada_y_salida(
                 ("Lo que envió", "Lo que recibió"),
@@ -1343,7 +1345,8 @@ fn entrada_y_salida(
                 .map(|d| match alto {
                     Some(h) => d.h(px(h)),
                     None => d.flex_1().min_h_0(),
-                }),
+                })
+                .con_barra(),
             )
     };
     let (salida, apagada) = match (salida.is_empty(), en_curso) {

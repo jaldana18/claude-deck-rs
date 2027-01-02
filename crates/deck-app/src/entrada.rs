@@ -162,6 +162,13 @@ impl Deck {
         cx.notify();
     }
 
+    pub fn ir_al_principio(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.actual() {
+            p.lista.scroll_to(ListOffset::default());
+        }
+        cx.notify();
+    }
+
     pub fn copiar_respuesta(&mut self, cx: &mut Context<Self>) {
         let texto = self
             .actual()

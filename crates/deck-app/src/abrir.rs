@@ -20,6 +20,7 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use crate::app::{Deck, Menu};
+use crate::barra::Desplazable as _;
 use crate::capas::{marco, titulo_capa};
 use crate::componentes::*;
 use crate::documento;
@@ -833,7 +834,8 @@ impl Deck {
                                     .child(mono(x.clone()).text_size(px(12.)))
                                     .child(self.selector(x, peligro, t, cx))
                             }))
-                    })),
+                    }))
+                    .con_barra(),
             )
     }
 }

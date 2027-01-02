@@ -8,6 +8,7 @@ use deck_config::{Ambito, ConfigProyecto, Elemento, ErrorConfig, Hook};
 use gpui::{prelude::*, *};
 
 use crate::app::{Capa, Deck};
+use crate::barra::Desplazable as _;
 use crate::capas::{marco, titulo_capa};
 use crate::componentes::*;
 use crate::pestanas::carpeta;
@@ -205,7 +206,8 @@ impl Deck {
                                 .overflow_y_scroll()
                                 .px(espacio::E7)
                                 .py(espacio::E3)
-                                .children(filas),
+                                .children(filas)
+                                .con_barra(),
                         ),
                 )
                 .child(
@@ -431,7 +433,8 @@ fn filas_claude_md(c: &ConfigProyecto, t: &Tema, cx: &App) -> Vec<AnyElement> {
                 .when(m.existe, |d| {
                     d.child(
                         bloque_texto(("md-previa", i), m.vista_previa.clone(), false, t, cx)
-                            .max_h(px(260.)),
+                            .max_h(px(260.))
+                            .con_barra(),
                     )
                 })
                 .into_any_element()

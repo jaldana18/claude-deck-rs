@@ -9,11 +9,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{prelude::*, *};
-use gpui_base::input::{self, Diagnostic, Editor, EditorState, InputEvent, Position, RopeExt as _};
+use gpui_base::input::{
+    self, Diagnostic, Editor, EditorState, InputEvent, OverviewRulerDecoration,
+    OverviewRulerDecorationCollection, OverviewRulerLane, Position, RopeExt as _,
+};
 use regex::{Regex, RegexBuilder};
 
 use crate::abrir::{Como, tipo_de};
 use crate::app::{Deck, Pestana, Vista};
+use crate::barra::{self, Carril, Desplazable as _, Pesos, alto_de, con_barra};
 use crate::campo::{self, Campo, EventoCampo};
 use crate::componentes::*;
 use crate::edicion::{
@@ -44,6 +48,7 @@ const ALTO_LINEA: f32 = 19.;
 const LINEAS_POR_TROZO: usize = 150;
 const FILAS_POR_TROZO: usize = 60;
 const MAX_HALLAZGOS: usize = 20_000;
+const MAX_MARCAS: usize = 2_000;
 /// Lo que se espera sin teclear para validar y rehacer la vista previa.
 const PAUSA: Duration = Duration::from_millis(300);
 
@@ -112,6 +117,7 @@ pub struct Contenido {
     bloques: Vec<Bloque>,
     filas: Vec<Fila>,
     titulos: Vec<Titulo>,
+    pesos: Pesos,
 }
 
 /// Lo que se lee de un archivo.
@@ -217,6 +223,25 @@ impl Contenido {
             }
         }
         self.bloques = bloques;
+        self.pesos = Pesos::de(self.filas.iter().map(|f| self.alto(f)));
+    }
+
+    fn alto(&self, f: &Fila) -> f32 {
+        let fotos = 240. * f.imagenes.len() as f32;
+        fotos
+            + match &self.bloques[f.bloque] {
+                Bloque::Parrafo { rico, titulo, .. } => {
+                    alto_de(&rico.texto) + if *titulo > 0 { 16. } else { 0. }
+                }
+                Bloque::Codigo { texto, .. } => {
+                    let r = f.trozo.as_ref().map_or(0..texto.len(), |x| x.rango.clone());
+                    20. + ALTO_LINEA * texto[r].lines().count() as f32
+                }
+                Bloque::Tabla(filas) => {
+                    32. * f.trozo.as_ref().map_or(filas.len(), |x| x.rango.len()) as f32
+                }
+                Bloque::Regla => 24.,
+            }
     }
 
     /// `salto`: lo que ocupa lo que hay entre dos trozos.
@@ -436,6 +461,9 @@ pub struct Documento {
     ajuste: bool,
     indice: bool,
     bloques: ListState,
+    carril: Carril,
+    /// Las marcas de la barra del editor.
+    regla: Option<OverviewRulerDecorationCollection>,
     busqueda: Option<Busqueda>,
     ir: Option<Entity<Campo>>,
     ir_a: Option<u32>,
@@ -444,6 +472,7 @@ pub struct Documento {
 
 impl Documento {
     pub fn nuevo(ruta: PathBuf, cwd: PathBuf, deck: WeakEntity<Deck>, cx: &mut App) -> Self {
+        let bloques = ListState::new(0, ListAlignment::Top, px(400.));
         let lenguaje = tipo(&ruta).unwrap_or(Lenguaje::Texto);
         let prosa = matches!(lenguaje, Lenguaje::Markdown | Lenguaje::Texto);
         Documento {
@@ -480,7 +509,9 @@ impl Documento {
             numeros: true,
             ajuste: prosa,
             indice: false,
-            bloques: ListState::new(0, ListAlignment::Top, px(400.)),
+            carril: Carril::nuevo(&bloques, false),
+            bloques,
+            regla: None,
             busqueda: None,
             ir: None,
             ir_a: None,
@@ -781,6 +812,9 @@ impl Documento {
         })
         .detach();
         cx.observe(&e, |_, _, cx| cx.notify()).detach();
+        self.regla = Some(e.update(cx, |e, cx| {
+            e.create_overview_ruler_decorations_collection(vec![], cx)
+        }));
         self.editor = Some(e);
         if let Some(l) = self.ir_a.take() {
             self.ir_a_linea(l, 1, cx);
@@ -792,6 +826,7 @@ impl Documento {
     fn al_cambiar(&mut self, cx: &mut Context<Self>) {
         self.version += 1;
         self.comparar(cx);
+        self.marcar_carril(cx);
         self.validar(cx);
         if self.modo == Modo::Dividido {
             self.interpretar_luego(PAUSA, cx);
@@ -883,7 +918,32 @@ impl Documento {
             });
         }
         self.error_json = e;
+        self.marcar_carril(cx);
         cx.notify();
+    }
+
+    /// Las coincidencias de la búsqueda y el error, en la barra del editor.
+    fn marcar_carril(&self, cx: &mut Context<Self>) {
+        let (Some(e), Some(regla)) = (&self.editor, &self.regla) else {
+            return;
+        };
+        let t = *cx.global::<Tema>();
+        let marca = |r: Range<usize>, c: Rgba| {
+            OverviewRulerDecoration::new(r)
+                .with_lane(OverviewRulerLane::Full)
+                .with_color(c.into())
+        };
+        let hallazgos = match self.busqueda {
+            Some(_) => e.read(cx).search_session().matcher.matched_ranges(),
+            None => Rc::default(),
+        };
+        // Con miles no se distinguen: basta una muestra repartida.
+        let cada = hallazgos.len() / MAX_MARCAS + 1;
+        let mut v: Vec<_> = (hallazgos.iter().step_by(cada))
+            .map(|r| marca(r.clone(), t.espera))
+            .collect();
+        v.extend(self.error_json.as_ref().map(|e| marca(e.en..e.en, t.error)));
+        regla.set(v, cx);
     }
 
     fn formatear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1016,6 +1076,7 @@ impl Documento {
             });
         }
         Textos::de(cx).cambiaron(DOCUMENTO, iguales);
+        *self.carril.pesos() = c.pesos.clone();
         self.contenido = Some(c);
         if self.modo == Modo::Lectura {
             self.buscar(false, cx);
@@ -1145,18 +1206,42 @@ impl Documento {
             return;
         }
         let pagina = self.bloques.viewport_bounds().size.height - px(40.);
+        if e.keystroke.key == "space" {
+            barra::avanzar(&self.bloques, pagina, window);
+            return cx.stop_propagation();
+        }
         let d = match e.keystroke.key.as_str() {
             "up" => px(-40.),
             "down" => px(40.),
-            "pageup" => -pagina,
-            "pagedown" | "space" => pagina,
-            "home" => px(-1e7),
-            "end" => px(1e7),
+            "home" => return self.saltar(Orden::IrAlPrincipio, window, cx),
+            "end" => return self.saltar(Orden::IrAlFinal, window, cx),
             _ => return,
         };
         self.bloques.scroll_by(d);
         cx.notify();
         cx.stop_propagation();
+    }
+
+    /// Con el foco en el texto del editor lo hace su motor.
+    fn saltar(&mut self, o: Orden, window: &mut Window, cx: &mut Context<Self>) {
+        if let (Modo::Edicion, Some(e)) = (self.modo, &self.editor) {
+            return e.update(cx, |e, cx| {
+                let pagina = f64::from(f32::from(window.viewport_size().height)) * 0.7;
+                match o {
+                    Orden::IrAlPrincipio => e.set_scroll_y_f64(0., cx),
+                    Orden::IrAlFinal => e.set_scroll_y_f64(-e.content_height_f64(), cx),
+                    Orden::PaginaArriba => e.scroll_by_y_f64(pagina, cx),
+                    _ => e.scroll_by_y_f64(-pagina, cx),
+                }
+            });
+        }
+        match o {
+            Orden::IrAlPrincipio => self.bloques.scroll_to(ListOffset::default()),
+            Orden::IrAlFinal => self.bloques.scroll_to_end(),
+            Orden::PaginaArriba => barra::pagina(&self.bloques, -1., window),
+            _ => barra::pagina(&self.bloques, 1., window),
+        }
+        cx.notify();
     }
 
     // --------------------------------------------------------------- búsqueda
@@ -1234,6 +1319,7 @@ impl Documento {
             if let Some(e) = &self.editor {
                 e.update(cx, |e, cx| e.close_search(cx));
             }
+            self.marcar_carril(cx);
             self.enfocar(window, cx);
             cx.notify();
         }
@@ -1254,6 +1340,7 @@ impl Documento {
                 e.set_search_regex(o.regex, cx);
                 e.set_search_query(busca, !o.mayusculas, cx);
             });
+            self.marcar_carril(cx);
             if ir {
                 self.revelar_hallazgo(cx);
             }
@@ -2028,6 +2115,10 @@ impl Render for Documento {
             )
             .on_action(cx.listener(|d, e: &Ejecutar, w, cx| match e.0 {
                 Orden::Editor(o) => d.orden(o, w, cx),
+                Orden::IrAlPrincipio
+                | Orden::IrAlFinal
+                | Orden::PaginaArriba
+                | Orden::PaginaAbajo => d.saltar(e.0, w, cx),
                 _ => cx.propagate(),
             }))
             // Sin forma de comentar, el atajo no debe llegar a la ventana.
@@ -2090,7 +2181,15 @@ impl Documento {
             .size_full()
             .into_any_element()
         };
-        let indice = self.indice.then(|| self.indice_lateral(&c, t, cx));
+        let marcas = match &self.busqueda {
+            Some(b) if self.modo == Modo::Lectura => (b.hallazgos.iter())
+                .map(|h| (c.pesos.marca(h.0), t.espera.into()))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let indice = self
+            .indice
+            .then(|| self.indice_lateral(&c, t, cx).con_barra());
         div()
             .flex_1()
             .min_w_0()
@@ -2116,7 +2215,7 @@ impl Documento {
                                 .ok();
                         }),
                     )
-                    .child(lista),
+                    .child(con_barra("barra-doc", self.carril.clone(), lista).marcas(marcas)),
             )
             .children(indice)
     }
@@ -2136,6 +2235,9 @@ pub fn atajos(cx: &App) -> Vec<KeyBinding> {
         // ganarían a las del motor.
         KeyBinding::new("escape", input::Escape, Some(EN_EDITOR)),
         KeyBinding::new("ctrl-end", input::MoveToEnd, Some(EN_EDITOR)),
+        KeyBinding::new("ctrl-home", input::MoveToStart, Some(EN_EDITOR)),
+        KeyBinding::new("pageup", input::MovePageUp, Some(EN_EDITOR)),
+        KeyBinding::new("pagedown", input::MovePageDown, Some(EN_EDITOR)),
     ];
     r.extend(crate::ordenes::atajos_del_editor(cx));
     r
@@ -2952,8 +3054,13 @@ mod tests {
         assert_eq!(cuenta(&v), Some((4, 4)));
         v.simulate_keystrokes("f3");
         assert_eq!(cuenta(&v), Some((1, 4)));
+        let marcas = |v: &VisualTestContext| {
+            d.read_with(v, |d, cx| d.regla.as_ref().unwrap().get_ranges(cx).len())
+        };
+        assert_eq!(marcas(&v), 4);
         d.update(&mut v, |d, cx| d.opcion(|o| o.mayusculas = true, cx));
         assert_eq!(cuenta(&v).unwrap().1, 3);
+        assert_eq!(marcas(&v), 3);
         d.update(&mut v, |d, cx| {
             let r = d.busqueda.as_ref().unwrap().reemplazo.clone().unwrap();
             r.update(cx, |r, cx| r.poner("<$1>", cx));
@@ -2991,6 +3098,7 @@ mod tests {
         });
         assert_eq!(cuenta(&v).unwrap().1, 0);
         v.update(|w, cx| d.update(cx, |d, cx| assert!(d.escapar(w, cx))));
+        assert_eq!(marcas(&v), 0);
         v.simulate_keystrokes("ctrl-z");
         assert_ne!(texto(&d, &v), "<1> X2 <3>\nxx <4>");
     }
@@ -3270,6 +3378,45 @@ mod tests {
         assert_eq!(primera(&d, &v), 0);
         v.simulate_keystrokes("pagedown");
         assert!(primera(&d, &v) > 5);
+    }
+
+    #[test]
+    fn principio_final_paginas_y_barra() {
+        let c = Carpeta::nueva("saltos");
+        let ruta = c.con("a.md", "x\n\n".repeat(300));
+        let mut cx = TestAppContext::single();
+        let (d, mut v) = montar(&mut cx, &ruta);
+        editar(&d, &mut v);
+        v.simulate_keystrokes("ctrl-end");
+        v.run_until_parked();
+        assert!(primera(&d, &v) > 250);
+        v.simulate_keystrokes("pageup");
+        v.update(|w, cx| w.draw(cx).clear(cx));
+        v.run_until_parked();
+        let n = primera(&d, &v);
+        assert!((200..280).contains(&n), "{n}");
+        v.simulate_keystrokes("ctrl-home");
+        v.run_until_parked();
+        assert_eq!(primera(&d, &v), 0);
+        v.simulate_click(point(px(893.), px(320.)), Modifiers::default());
+        v.run_until_parked();
+        let n = primera(&d, &v);
+        assert!((100..200).contains(&n), "{n}");
+
+        // En el editor mueven el cursor.
+        v.simulate_keystrokes("ctrl-shift-v");
+        v.run_until_parked();
+        let fila = |v: &VisualTestContext| {
+            d.read_with(v, |d, cx| {
+                d.editor.as_ref().unwrap().read(cx).cursor_position().line
+            })
+        };
+        v.simulate_keystrokes("ctrl-end");
+        assert!(fila(&v) > 590);
+        v.simulate_keystrokes("pageup");
+        assert!(fila(&v) < 590);
+        v.simulate_keystrokes("ctrl-home");
+        assert_eq!(fila(&v), 0);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use gpui::*;
 use gpui_base::input;
 
 use crate::app::{Capa, Deck, Panel, Vista};
+use crate::barra;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Orden {
@@ -38,6 +39,9 @@ pub enum Orden {
     SiguientePermiso,
     BuscarEnChat,
     IrAlFinal,
+    IrAlPrincipio,
+    PaginaArriba,
+    PaginaAbajo,
     CopiarRespuesta,
     EnfocarMensaje,
     Detener,
@@ -393,7 +397,15 @@ pub const TABLA: &[Entrada] = &[
         "Buscar en la conversación",
         &["ctrl-f"],
     ),
+    e(
+        Orden::IrAlPrincipio,
+        CHAT,
+        "Ir al principio",
+        &["ctrl-home"],
+    ),
     e(Orden::IrAlFinal, CHAT, "Ir al final", &["ctrl-end"]),
+    e(Orden::PaginaArriba, CHAT, "Subir una página", &["pageup"]),
+    e(Orden::PaginaAbajo, CHAT, "Bajar una página", &["pagedown"]),
     e(
         Orden::CopiarRespuesta,
         CHAT,
@@ -597,6 +609,9 @@ impl Orden {
                 | Orden::CambiarModo
                 | Orden::BuscarEnChat
                 | Orden::IrAlFinal
+                | Orden::IrAlPrincipio
+                | Orden::PaginaArriba
+                | Orden::PaginaAbajo
                 | Orden::CopiarRespuesta
                 | Orden::EnfocarMensaje
                 | Orden::Compactar
@@ -678,6 +693,13 @@ impl Deck {
                 None => self.abrir_busqueda(window, cx),
             },
             Orden::IrAlFinal => self.ir_al_final(cx),
+            Orden::IrAlPrincipio => self.ir_al_principio(cx),
+            Orden::PaginaArriba | Orden::PaginaAbajo => {
+                let hacia = if o == Orden::PaginaArriba { -1. } else { 1. };
+                if let Some(p) = self.actual() {
+                    barra::pagina(&p.lista, hacia, window);
+                }
+            }
             Orden::CopiarRespuesta => self.copiar_respuesta(cx),
             Orden::EnfocarMensaje => self.enfocar(window, cx),
             Orden::Detener => {

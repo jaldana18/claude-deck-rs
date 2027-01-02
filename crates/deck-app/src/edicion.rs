@@ -889,7 +889,9 @@ pub fn fabrica() -> gpui_base::input::InputHighlighterFactory {
 
 /// El motor toma algunos colores de su propio tema.
 pub fn vestir(t: &Tema, cx: &mut gpui::App) {
-    let c = &mut gpui_base::Theme::global_mut(cx).tokens.colors;
+    let g = gpui_base::Theme::global_mut(cx);
+    g.scrollbar = crate::barra::tema(t);
+    let c = &mut g.tokens.colors;
     c.background = t.superficie.into();
     c.surface = t.superficie.into();
     c.foreground = t.texto.into();

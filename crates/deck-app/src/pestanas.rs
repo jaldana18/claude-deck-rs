@@ -8,6 +8,7 @@ use deck_store::PestanaGuardada;
 use gpui::{prelude::*, *};
 
 use crate::app::{Capa, Deck, Menu, Pestana, Renombrando};
+use crate::barra::Desplazable as _;
 use crate::campo::{Campo, EventoCampo};
 use crate::componentes::*;
 use crate::orden_pestanas::{Arrastrada, Fantasma};
@@ -469,9 +470,14 @@ impl Deck {
                     }),
             );
         Some(
-            deferred(anchored().position(en).snap_to_window().child(menu))
-                .with_priority(2)
-                .into_any_element(),
+            deferred(
+                anchored()
+                    .position(en)
+                    .snap_to_window()
+                    .child(menu.con_barra()),
+            )
+            .with_priority(2)
+            .into_any_element(),
         )
     }
 

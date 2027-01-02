@@ -6,6 +6,7 @@ use gpui::{prelude::*, *};
 
 use crate::abrir::Como;
 use crate::app::{CHAT_MAX, CHAT_MIN, Capa, Deck, Panel, Pestana, Vista};
+use crate::barra::Desplazable as _;
 use crate::centro::LISTA_AGENTES;
 use crate::componentes::*;
 use crate::ordenes::Ejecutar;
@@ -440,9 +441,9 @@ impl Deck {
                 .child(self.chat(p, a, ancho, t, window, cx));
         }
         let lateral = match self.panel {
-            Some(Panel::Salud) => a.map(|a| self.panel_salud(p, a, t, cx)),
-            Some(Panel::Ramas) => Some(self.panel_ramas(p, t)),
-            Some(Panel::Sprint) => Some(self.panel_sprint(p, t, cx)),
+            Some(Panel::Salud) => a.map(|a| self.panel_salud(p, a, t, cx).con_barra()),
+            Some(Panel::Ramas) => Some(self.panel_ramas(p, t).con_barra()),
+            Some(Panel::Sprint) => Some(self.panel_sprint(p, t, cx).con_barra()),
             _ => None,
         };
         let panel = if lateral.is_some() {

@@ -6,6 +6,7 @@ use gpui::{prelude::*, *};
 
 use crate::antiguos::antiguos;
 use crate::app::{Deck, Pestana, ahora_ms};
+use crate::barra::Desplazable as _;
 use crate::chat::boton_permiso;
 use crate::componentes::*;
 use crate::pestanas::carpeta;
@@ -225,9 +226,10 @@ impl Deck {
                                 p.ver_antiguos = !viendo;
                             }
                         },
-                    )),
+                    ))
+                    .con_barra(),
             )
-            .child(self.lateral_centro(&r, t, cx))
+            .child(self.lateral_centro(&r, t, cx).con_barra())
     }
 
     fn cabecera_sesion(&self, r: &Resumen, nota: String, t: &Tema, cx: &App) -> Div {
@@ -701,7 +703,8 @@ impl Deck {
                                 .text_color(t.texto_2)
                                 .child("Aquí aparecen los agentes mientras trabajan."),
                         )
-                    }),
+                    })
+                    .con_barra(),
             )
             .child(
                 div()

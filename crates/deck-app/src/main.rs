@@ -14,6 +14,7 @@ mod antiguos;
 mod app;
 mod avisos;
 mod bandeja;
+mod barra;
 mod campo;
 mod capas;
 mod centro;

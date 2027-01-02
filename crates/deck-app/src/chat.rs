@@ -6,6 +6,7 @@ use gpui::{prelude::*, *};
 use serde_json::Value;
 
 use crate::app::{Deck, Menu, Pestana, Vista};
+use crate::barra::{Desplazable as _, con_barra};
 use crate::campo::Campo;
 use crate::componentes::*;
 use crate::presentacion::{self as pr, Tipo};
@@ -142,6 +143,7 @@ impl Deck {
                             .child(self.chat_vacio(p, t, cx).max_w(px(LECTURA)))
                             .into_any_element()
                     } else {
+                        let marcas = p.marcas_del_carril(Hsla::from(t.acento).opacity(0.6));
                         let lista = list(
                             p.lista.clone(),
                             cx.processor(|d: &mut Deck, i: usize, _, cx| {
@@ -150,9 +152,12 @@ impl Deck {
                         )
                         .size_full()
                         .pt(px(16.));
-                        self.zona_texto(div(), texto_sel::CHAT, cx)
+                        let zona = self
+                            .zona_texto(div(), texto_sel::CHAT, cx)
                             .size_full()
-                            .child(lista)
+                            .child(lista);
+                        con_barra(("barra-chat", self.activa), p.carril.clone(), zona)
+                            .marcas(marcas)
                             .into_any_element()
                     })
                     .when(alejado, |d| {
@@ -493,7 +498,7 @@ impl Deck {
                         .on_click(al_responder(s, Decision::Denegar { motivo: None }, cx)),
                 ),
         )
-        .child(cuerpo)
+        .child(cuerpo.con_barra())
         .children(nota.map(|n| {
             div()
                 .text_size(px(12.))
