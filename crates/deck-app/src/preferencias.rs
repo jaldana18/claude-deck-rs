@@ -1,6 +1,8 @@
 //! Lo que el usuario elige en la interfaz y vuelve al reiniciar: los ajustes
 //! globales y la disposición de cada pestaña.
 
+use std::path::PathBuf;
+
 use serde_json::{Value, json};
 
 use crate::app::{CHAT_DEFECTO, CHAT_MAX, CHAT_MIN, Vista};
@@ -52,11 +54,14 @@ impl Preferencias {
 }
 
 /// Cómo dejó el usuario una pestaña; va en la `disposicion` de su workspace.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Disposicion {
     pub vista: Vista,
     pub solo_chat: bool,
     pub zoom: f32,
+    pub documentos: Vec<PathBuf>,
+    /// El que se estaba viendo.
+    pub documento: Option<usize>,
 }
 
 impl Default for Disposicion {
@@ -65,13 +70,31 @@ impl Default for Disposicion {
             vista: Vista::Flujo,
             solo_chat: false,
             zoom: 1.,
+            documentos: Vec::new(),
+            documento: None,
         }
     }
 }
 
 impl Disposicion {
+    /// Los documentos que ya no existen se descartan sin decir nada.
     pub fn leer(v: &Value) -> Self {
+        let guardados = v.get("documentos").and_then(Value::as_array);
+        let activo = v.get("documento").and_then(Value::as_u64);
+        let mut documentos = Vec::new();
+        let mut documento = None;
+        for (i, r) in guardados.into_iter().flatten().enumerate() {
+            let Some(r) = r.as_str().map(PathBuf::from).filter(|r| r.is_file()) else {
+                continue;
+            };
+            if activo == Some(i as u64) {
+                documento = Some(documentos.len());
+            }
+            documentos.push(r);
+        }
         Disposicion {
+            documentos,
+            documento,
             vista: Vista::desde(v.get("vista").and_then(Value::as_str)),
             solo_chat: v.get("solo_chat").and_then(Value::as_bool) == Some(true),
             zoom: v
@@ -94,6 +117,8 @@ impl Disposicion {
             "solo_chat": self.solo_chat,
             "zoom": (self.zoom as f64 * 10.).round() / 10.,
             "consolas": consolas,
+            "documentos": self.documentos,
+            "documento": self.documento,
         });
     }
 }
@@ -115,6 +140,7 @@ mod tests {
             vista: Vista::Detalle,
             solo_chat: true,
             zoom: 0.7,
+            ..Default::default()
         };
 
         let store = Store::en(&dir).unwrap();
@@ -185,6 +211,35 @@ mod tests {
             assert_eq!(Disposicion::leer(&v), d);
         }
         assert_eq!(Disposicion::leer(&Value::Null), Disposicion::default());
+    }
+
+    #[test]
+    fn los_documentos_abiertos_vuelven_y_los_borrados_se_descartan() {
+        let dir = std::env::temp_dir().join(format!("deck-docs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rutas = ["a.md", "b.txt", "c.md"].map(|n| dir.join(n));
+        for r in &rutas {
+            std::fs::write(r, "x").unwrap();
+        }
+        let d = Disposicion {
+            documentos: rutas.to_vec(),
+            documento: Some(2),
+            ..Default::default()
+        };
+        let mut v = Value::Null;
+        d.escribir(&mut v, None);
+        let v: Value = serde_json::from_str(&v.to_string()).unwrap();
+        assert_eq!(Disposicion::leer(&v), d);
+
+        std::fs::remove_file(&rutas[0]).unwrap();
+        let r = Disposicion::leer(&v);
+        assert_eq!(r.documentos, rutas[1..]);
+        assert_eq!(r.documento, Some(1));
+        // Si falta el que se veía, se vuelve a la vista de agentes.
+        std::fs::remove_file(&rutas[2]).unwrap();
+        let r = Disposicion::leer(&v);
+        assert_eq!((r.documentos.len(), r.documento), (1, None));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

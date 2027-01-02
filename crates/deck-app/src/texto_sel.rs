@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
@@ -14,19 +14,20 @@ use std::time::Duration;
 use gpui::{prelude::*, *};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::app::{Deck, Menu};
+use crate::app::{Deck, Menu, Pestana};
 use crate::campo;
 use crate::componentes::copiar as al_portapapeles;
 use crate::tema::{Tema, radio};
 
 /// Cada zona es un intervalo de filas: una selección no sale de la suya.
-const ZONA: usize = 1 << 24;
+const ZONA: usize = 1 << 28;
 pub const CHAT: usize = 0;
 pub const DETALLE: usize = ZONA;
 pub const FLUJO: usize = 2 * ZONA;
 /// Última fila de la vista de un agente.
 pub const FLUJO_FIN: usize = LLAMADA - 1;
 pub const LLAMADA: usize = 3 * ZONA;
+pub const DOCUMENTO: usize = 4 * ZONA;
 
 pub const PARRAFO: &str = "\n\n";
 pub const LINEA: &str = "\n";
@@ -36,7 +37,7 @@ pub const CELDA: &str = "\t";
 const CERCA: Pixels = px(6.);
 /// Lo que se mueve el puntero en un clic sin que cuente como arrastre.
 const HOLGURA: f32 = 4.;
-const LATIDO: Duration = Duration::from_millis(30);
+pub const LATIDO: Duration = Duration::from_millis(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Pos {
@@ -45,13 +46,34 @@ struct Pos {
     byte: usize,
 }
 
-#[derive(Clone)]
-struct Texto {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Texto {
     texto: SharedString,
     /// Lo que lo separa de la pieza anterior de su fila.
     antes: &'static str,
     /// Viñeta o nombre del argumento: se ve, pero no es parte del texto.
     prefijo: String,
+}
+
+impl Texto {
+    pub fn nuevo(texto: impl Into<SharedString>, antes: &'static str, prefijo: String) -> Self {
+        Texto {
+            texto: texto.into(),
+            antes,
+            prefijo,
+        }
+    }
+
+    pub fn texto(&self) -> &str {
+        &self.texto
+    }
+}
+
+/// Lo encontrado al buscar, por fila y pieza.
+#[derive(Default)]
+pub struct Hallazgos {
+    pub de: HashMap<(usize, usize), Vec<Range<usize>>>,
+    pub actual: Option<(usize, usize, Range<usize>)>,
 }
 
 struct Visible {
@@ -83,6 +105,7 @@ struct Estado {
     gesto: bool,
     mensaje: Option<usize>,
     por_copiar: bool,
+    hallazgos: Option<Rc<Hallazgos>>,
 }
 
 #[derive(Clone, Default)]
@@ -149,9 +172,9 @@ impl Pieza {
                 .rango
                 .as_ref()
                 .and_then(|r| en_pieza(r, fila, n, &self.texto));
-            Some((x.clone(), (fila, n), sel))
+            Some((x.clone(), (fila, n), sel, e.hallazgos.clone()))
         });
-        let Some((textos, clave, sel)) = registro else {
+        let Some((textos, clave, sel, hallazgos)) = registro else {
             return caja.child(envolver(
                 StyledText::new(self.texto).with_highlights(self.tramos),
             ));
@@ -161,8 +184,24 @@ impl Pieza {
         } else {
             t.acento_suave
         };
+        let mut tramos = self.tramos;
+        if let Some(h) = &hallazgos {
+            for r in h.de.get(&clave).into_iter().flatten() {
+                let actual = h
+                    .actual
+                    .as_ref()
+                    .is_some_and(|(f, n, x)| (*f, *n) == clave && x == r);
+                let fondo = match (actual, self.oscura) {
+                    (true, true) => Tema::oscuro().espera_borde,
+                    (true, false) => t.espera_borde,
+                    (false, true) => Tema::oscuro().espera_suave,
+                    (false, false) => t.espera_suave,
+                };
+                tramos = resaltar(tramos, Some(r.clone()), fondo.into());
+            }
+        }
         let texto = StyledText::new(self.texto).with_highlights(resaltar(
-            self.tramos,
+            tramos,
             sel.filter(|r| !r.is_empty()),
             fondo.into(),
         ));
@@ -225,6 +264,7 @@ impl Textos {
         e.filas.clear();
         e.visibles.clear();
         e.en = None;
+        e.hallazgos = None;
     }
 
     pub fn soltar_seleccion(&self) {
@@ -253,7 +293,42 @@ impl Textos {
         self.rango().is_some()
     }
 
-    fn arrastrando(&self) -> bool {
+    /// En el cuadro que se está pintando.
+    pub fn poner_hallazgos(&self, h: Option<Rc<Hallazgos>>) {
+        self.0.borrow_mut().hallazgos = h;
+    }
+
+    /// De la primera a la última fila de una zona.
+    pub fn seleccionar_zona(&self, zona: usize, filas: usize) {
+        let pos = |fila, pieza| Pos {
+            fila: zona + fila,
+            pieza,
+            byte: 0,
+        };
+        let mut e = self.0.borrow_mut();
+        let r = pos(0, 0)..pos(filas.saturating_sub(1), usize::MAX);
+        e.ancla = Some(r.clone());
+        e.rango = Some(r).filter(|_| filas > 0);
+        e.unidad = Unidad::Caracter;
+    }
+
+    #[cfg(test)]
+    pub fn fila(&self, fila: usize) -> Option<Vec<Texto>> {
+        self.0.borrow().filas.get(&fila).cloned()
+    }
+
+    /// Lo seleccionado en una zona cuyas filas se saben sin pintarlas.
+    pub fn texto_de(&self, zona: usize, fila: impl Fn(usize) -> Vec<Texto>) -> Option<String> {
+        let r = self
+            .rango()
+            .filter(|r| r.start.fila / ZONA == zona / ZONA)?;
+        let filas = (r.start.fila..=r.end.fila)
+            .map(|f| (f, fila(f - zona)))
+            .collect();
+        Some(copiado(&filas, &r)).filter(|s| !s.is_empty())
+    }
+
+    pub fn arrastrando(&self) -> bool {
         self.0.borrow().arrastrando
     }
 
@@ -263,7 +338,7 @@ impl Textos {
     }
 
     /// Devuelve si había un texto donde se pulsó.
-    fn pulsar(&self, zona: usize, en: Point<Pixels>, clics: usize, extender: bool) -> bool {
+    pub fn pulsar(&self, zona: usize, en: Point<Pixels>, clics: usize, extender: bool) -> bool {
         let mut e = self.0.borrow_mut();
         let Some((clave, lejos)) = e.cercana(zona, en) else {
             return false;
@@ -296,7 +371,7 @@ impl Textos {
     }
 
     /// Devuelve si la selección cambió.
-    fn mover(&self, en: Point<Pixels>) -> bool {
+    pub fn mover(&self, en: Point<Pixels>) -> bool {
         let mut e = self.0.borrow_mut();
         let (true, Some(zona)) = (e.arrastrando, e.ancla.as_ref().map(|a| a.start.fila)) else {
             return false;
@@ -330,8 +405,8 @@ impl Textos {
         lejos <= CERCA
     }
 
-    fn hay_mensaje(&self) -> bool {
-        self.0.borrow().mensaje.is_some()
+    fn mensaje(&self) -> Option<usize> {
+        self.0.borrow().mensaje
     }
 
     pub fn olvidar_mensaje(&self) {
@@ -508,6 +583,8 @@ fn copiado(filas: &BTreeMap<usize, Vec<Texto>>, r: &Range<Pos>) -> String {
             match anterior {
                 None => {}
                 Some(a) if a == f => s.push_str(p.antes),
+                // Las filas de un documento no son mensajes sueltos.
+                Some(_) if f / ZONA == DOCUMENTO / ZONA => s.push_str(p.antes),
                 Some(_) => s.push_str(PARRAFO),
             }
             let sigue = (f, n) != (r.end.fila, r.end.pieza);
@@ -688,7 +765,11 @@ impl Deck {
         let Some(r) = textos.rango() else {
             return false;
         };
-        if r.start.fila < ZONA {
+        if r.start.fila / ZONA == DOCUMENTO / ZONA {
+            if let Some(d) = self.actual().and_then(Pestana::documento_activo) {
+                d.update(cx, |d, cx| d.copiar(cx));
+            }
+        } else if r.start.fila < ZONA {
             textos.0.borrow_mut().por_copiar = true;
             cx.notify();
         } else if let Some(s) = textos.texto() {
@@ -764,13 +845,23 @@ impl Deck {
             .bg(t.superficie)
             .shadow_lg()
             .child(copia)
-            .when(textos.hay_mensaje(), |d| {
+            .when_some(textos.mensaje(), |d, m| {
+                let documento = m / ZONA == DOCUMENTO / ZONA;
+                let nombre = match documento {
+                    true => "Seleccionar todo",
+                    false => "Seleccionar todo el mensaje",
+                };
                 d.child(
-                    fila("t-todo", "Seleccionar todo el mensaje", "Ctrl A")
+                    fila("t-todo", nombre, "Ctrl A")
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
-                        .on_click(cx.listener(|d, _, window, cx| {
+                        .on_click(cx.listener(move |d, _, window, cx| {
                             d.menu = None;
+                            if let (true, Some(x)) =
+                                (documento, d.actual().and_then(Pestana::documento_activo))
+                            {
+                                return x.update(cx, |x, cx| x.seleccionar_todo(window, cx));
+                            }
                             d.enfocar_mensaje(window, cx);
                             Textos::de(cx).seleccionar_mensaje();
                             cx.notify();

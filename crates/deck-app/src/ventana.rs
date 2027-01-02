@@ -479,7 +479,8 @@ impl Deck {
                 .children(lateral)
                 .child(self.barra_lateral(a, t, cx));
         }
-        let amplio = p.vista == Vista::Amplio;
+        let documento = p.documento_activo();
+        let amplio = p.vista == Vista::Amplio && documento.is_none();
         let chat = if amplio {
             ancho - BARRA_LATERAL - panel - LISTA_AGENTES
         } else {
@@ -490,6 +491,11 @@ impl Deck {
             .max(CHAT_MIN);
 
         let centro = match a {
+            _ if documento.is_some() => div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .children(documento.map(|d| self.panel_documento(p, &d, t, cx))),
             None => div()
                 .flex_1()
                 .min_w_0()
@@ -568,23 +574,6 @@ impl Deck {
             )
             .children(lateral)
             .child(self.barra_lateral(a, t, cx))
-    }
-
-    pub fn selector_vista(&self, p: &Pestana, t: &Tema, cx: &mut Context<Self>) -> Div {
-        let deck = cx.weak_entity();
-        segmentos(
-            "vista",
-            &[
-                (Vista::Flujo, "Flujo"),
-                (Vista::Global, "Global"),
-                (Vista::Detalle, "Detalle"),
-            ],
-            p.vista,
-            t,
-            move |v, _, cx| {
-                deck.update(cx, |d, cx| d.elegir_vista(v, cx)).ok();
-            },
-        )
     }
 
     fn barra_estado(&self, t: &Tema, cx: &mut Context<Self>) -> Div {

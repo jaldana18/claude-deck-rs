@@ -21,6 +21,7 @@ pub enum Orden {
     MoverDerecha,
     UmbralAgentes,
     Asociaciones,
+    AbrirDocumento,
     /// Posición en la barra, desde 0; la 8 es siempre la última.
     Pestana(usize),
     SoloChat,
@@ -275,6 +276,7 @@ pub const TABLA: &[Entrada] = &[
         "Con qué se abre cada tipo de archivo",
         &[],
     ),
+    e(Orden::AbrirDocumento, VISTAS, "Abrir documento…", &[]),
     e(
         Orden::UmbralAgentes,
         VISTAS,
@@ -407,6 +409,7 @@ impl Orden {
         matches!(
             self,
             Orden::RenombrarPestana
+                | Orden::AbrirDocumento
                 | Orden::SoloChat
                 | Orden::CambiarVista
                 | Orden::VistaFlujo
@@ -459,7 +462,13 @@ impl Deck {
             Orden::Actualizar => self.buscar_actualizacion(true, cx),
             Orden::Autocompactado => self.alternar_capa(Capa::Autocompactado, window, cx),
             Orden::NuevaPestana => self.pedir_carpeta(window, cx),
-            Orden::CerrarPestana => self.cerrar_pestana(self.activa, window, cx),
+            Orden::CerrarPestana => match self.documento_enfocado(window, cx) {
+                Some(_) => {
+                    let i = self.actual().and_then(|p| p.documento).unwrap_or(0);
+                    self.cerrar_documento(i, window, cx)
+                }
+                None => self.cerrar_pestana(self.activa, window, cx),
+            },
             Orden::ReabrirPestana => self.reabrir_pestana(window, cx),
             Orden::RenombrarPestana => self.empezar_a_renombrar(self.activa, window, cx),
             Orden::PestanaSiguiente => self.avanzar_pestana(1, window, cx),
@@ -467,6 +476,7 @@ impl Deck {
             Orden::UltimaPestana => self.ultima_pestana(window, cx),
             Orden::MoverIzquierda => self.mover_activa(-1, cx),
             Orden::MoverDerecha => self.mover_activa(1, cx),
+            Orden::AbrirDocumento => self.pedir_documento(window, cx),
             Orden::Asociaciones => self.alternar_capa(Capa::Asociaciones, window, cx),
             Orden::UmbralAgentes => {
                 let v = window.viewport_size();
@@ -490,7 +500,10 @@ impl Deck {
             Orden::VistaDetalle => self.elegir_vista(Vista::Detalle, cx),
             Orden::Salud => self.alternar_panel(Panel::Salud, window, cx),
             Orden::SiguientePermiso => self.siguiente_permiso(window, cx),
-            Orden::BuscarEnChat => self.abrir_busqueda(window, cx),
+            Orden::BuscarEnChat => match self.documento_enfocado(window, cx) {
+                Some(d) => d.update(cx, |d, cx| d.abrir_busqueda(window, cx)),
+                None => self.abrir_busqueda(window, cx),
+            },
             Orden::IrAlFinal => self.ir_al_final(cx),
             Orden::CopiarRespuesta => self.copiar_respuesta(cx),
             Orden::EnfocarMensaje => self.enfocar(window, cx),

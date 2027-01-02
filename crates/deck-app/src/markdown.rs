@@ -8,11 +8,12 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use crate::abrir::Como;
 use crate::app::Deck;
 use crate::componentes::{boton_copiar, copiar, pista_de, se_copio};
+use crate::documento::{Documento, tipo};
 use crate::presentacion::limpiar;
 use crate::resaltado;
 use crate::rutas::{Buscador, Referencia};
 use crate::tema::{Tema, codigo, fuente, texto};
-use crate::texto_sel::{self, CELDA, LINEA, PARRAFO, pieza};
+use crate::texto_sel::{self, CELDA, LINEA, PARRAFO, Texto, pieza};
 
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct Rico {
@@ -28,6 +29,8 @@ enum Marca {
     Codigo,
     Enlace(String),
     Ruta(Referencia),
+    /// El texto alternativo de una imagen y de dónde sale.
+    Imagen(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,6 +88,9 @@ pub fn interpretar(md: &str) -> Vec<Bloque> {
                 Tag::Link { dest_url, .. } => {
                     abiertas.push((rico.texto.len(), Marca::Enlace(dest_url.to_string())))
                 }
+                Tag::Image { dest_url, .. } => {
+                    abiertas.push((rico.texto.len(), Marca::Imagen(dest_url.to_string())))
+                }
                 Tag::List(n) => {
                     cerrar!(0);
                     listas.push(n);
@@ -120,6 +126,15 @@ pub fn interpretar(md: &str) -> Vec<Bloque> {
             Event::End(tag) => match tag {
                 TagEnd::Strong | TagEnd::Emphasis | TagEnd::Strikethrough | TagEnd::Link => {
                     if let Some((ini, m)) = abiertas.pop() {
+                        rico.marcas.push((ini..rico.texto.len(), m));
+                    }
+                }
+                TagEnd::Image => {
+                    if let Some((ini, m)) = abiertas.pop() {
+                        if let (Marca::Imagen(de), true) = (&m, ini == rico.texto.len()) {
+                            rico.texto
+                                .push_str(de.rsplit(['/', '\\']).next().unwrap_or(de));
+                        }
                         rico.marcas.push((ini..rico.texto.len(), m));
                     }
                 }
@@ -183,11 +198,35 @@ pub fn enlazar(bloques: &mut [Bloque], b: &Buscador) {
 
 enum Destino {
     Archivo(Referencia),
+    /// Otra sección del mismo documento.
+    Seccion(String),
     Web(String),
     Copia(String),
 }
 
+/// Dónde se pinta: en la conversación o dentro de un documento abierto.
+pub struct Sitio<'a> {
+    pub deck: &'a WeakEntity<Deck>,
+    pub documento: Option<&'a WeakEntity<Documento>>,
+}
+
+impl Sitio<'_> {
+    fn zona(&self) -> usize {
+        match self.documento {
+            Some(_) => texto_sel::DOCUMENTO,
+            None => texto_sel::CHAT,
+        }
+    }
+}
+
 impl Rico {
+    pub fn imagenes(&self) -> impl Iterator<Item = (Range<usize>, &str)> {
+        self.marcas.iter().filter_map(|(r, m)| match m {
+            Marca::Imagen(de) => Some((r.clone(), de.as_str())),
+            _ => None,
+        })
+    }
+
     fn enlazar(&mut self, b: &Buscador) {
         let mut nuevas = Vec::new();
         let mut ocupados: Vec<Range<usize>> = Vec::new();
@@ -247,6 +286,7 @@ impl Rico {
                                 ..Default::default()
                             })
                         }
+                        Marca::Imagen(_) => h.font_style = Some(FontStyle::Italic),
                         Marca::Codigo => h.background_color = Some(t.hundido.into()),
                         Marca::Enlace(_) | Marca::Ruta(_) => {
                             h.color = Some(t.acento.into());
@@ -267,21 +307,21 @@ impl Rico {
         &self,
         id: SharedString,
         (antes, prefijo): (&'static str, String),
-        deck: &WeakEntity<Deck>,
+        sitio: &Sitio,
         t: &Tema,
         cx: &App,
     ) -> Div {
         pieza(self.texto.clone())
             .tramos(self.tramos(t))
             .tras(antes, prefijo)
-            .con(t, cx, |texto| self.con_enlaces(id, texto, deck, t, cx))
+            .con(t, cx, |texto| self.con_enlaces(id, texto, sitio, t, cx))
     }
 
     fn con_enlaces(
         &self,
         id: SharedString,
         texto: StyledText,
-        deck: &WeakEntity<Deck>,
+        sitio: &Sitio,
         t: &Tema,
         cx: &App,
     ) -> AnyElement {
@@ -313,6 +353,9 @@ impl Rico {
                 Marca::Enlace(u) if u.starts_with("https://") || u.starts_with("http://") => {
                     Some((r.clone(), Destino::Web(u.clone())))
                 }
+                Marca::Enlace(u) if sitio.documento.is_some() && u.starts_with('#') => {
+                    Some((r.clone(), Destino::Seccion(u[1..].to_owned())))
+                }
                 Marca::Codigo => Some((r.clone(), Destino::Copia(self.texto[r.clone()].into()))),
                 _ => None,
             })
@@ -328,13 +371,15 @@ impl Rico {
             .zip(destinos.iter().map(|d| -> SharedString {
                 match d {
                     Destino::Archivo(x) => format!("Clic para abrir {}", x.ruta.display()).into(),
+                    Destino::Seccion(_) => "Ir a la sección".into(),
                     Destino::Web(u) => u.clone().into(),
                     Destino::Copia(_) => "Clic para copiar".into(),
                 }
             }))
             .collect();
         let trazado = texto.layout().clone();
-        let (al_abrir, al_menu) = (deck.clone(), deck.clone());
+        let (al_abrir, al_menu) = (sitio.deck.clone(), sitio.deck.clone());
+        let (documento, zona) = (sitio.documento.cloned(), sitio.zona());
         div()
             .relative()
             // En la captura: el texto trata cualquier botón como un clic.
@@ -350,7 +395,7 @@ impl Rico {
                 al_menu
                     .update(cx, |d, cx| match ruta {
                         Some((_, x)) => d.menu_de_ruta(x.clone(), e.position, cx),
-                        None => d.menu_de_texto(texto_sel::CHAT, e.position, cx),
+                        None => d.menu_de_texto(zona, e.position, cx),
                     })
                     .ok();
             })
@@ -359,9 +404,19 @@ impl Rico {
                     .on_click(rangos, move |i, _, cx| match &destinos[i] {
                         _ if texto_sel::fue_seleccion(cx) => {}
                         Destino::Archivo(x) => {
+                            // De un documento a otro no se sale del visor.
+                            let como = match documento {
+                                Some(_) if tipo(&x.ruta).is_some() => Como::Aqui,
+                                _ => Como::Abrir,
+                            };
                             al_abrir
-                                .update(cx, |d, cx| d.abrir_ruta(x.clone(), Como::Abrir, cx))
+                                .update(cx, |d, cx| d.abrir_ruta(x.clone(), como, cx))
                                 .ok();
+                        }
+                        Destino::Seccion(ancla) => {
+                            if let Some(d) = &documento {
+                                d.update(cx, |d, cx| d.ir_a_seccion(ancla, cx)).ok();
+                            }
                         }
                         Destino::Web(u) => cx.open_url(u),
                         Destino::Copia(s) => copiar(clave.clone(), s.clone(), cx),
@@ -411,164 +466,255 @@ fn celda(fila: usize, columna: usize) -> &'static str {
     }
 }
 
-fn coloreado((r, color): &(Range<usize>, u32)) -> (Range<usize>, HighlightStyle) {
-    let h = HighlightStyle {
-        color: Some(rgb(*color).into()),
-        ..Default::default()
-    };
-    (r.clone(), h)
+/// Los de una parte del código, contados desde su principio.
+fn tramos_de(
+    tramos: &[(Range<usize>, u32)],
+    parte: &Range<usize>,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let desde = tramos.partition_point(|(r, _)| r.end <= parte.start);
+    tramos[desde..]
+        .iter()
+        .take_while(|(r, _)| r.start < parte.end)
+        .map(|(r, color)| {
+            let h = HighlightStyle {
+                color: Some(rgb(*color).into()),
+                ..Default::default()
+            };
+            (
+                r.start.max(parte.start) - parte.start..r.end.min(parte.end) - parte.start,
+                h,
+            )
+        })
+        .collect()
 }
 
-pub fn pintar(id: &str, bloques: &[Bloque], deck: &WeakEntity<Deck>, t: &Tema, cx: &App) -> Div {
-    let mut caja = div()
+/// Parte de un bloque de código (bytes) o de una tabla (filas) que se pinta
+/// como una fila propia: enteros no caben en una lista virtualizada.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trozo {
+    pub rango: Range<usize>,
+    pub primero: bool,
+    pub ultimo: bool,
+}
+
+impl Trozo {
+    fn todo(b: &Bloque) -> Trozo {
+        Trozo {
+            rango: 0..match b {
+                Bloque::Codigo { texto, .. } => texto.len(),
+                Bloque::Tabla(filas) => filas.len(),
+                _ => 0,
+            },
+            primero: true,
+            ultimo: true,
+        }
+    }
+}
+
+/// Lo mismo que registra `bloque` al pintarse, sin pintarlo.
+pub fn textos(bloques: &[Bloque], i: usize, trozo: Option<&Trozo>) -> Vec<Texto> {
+    let b = &bloques[i];
+    let todo = Trozo::todo(b);
+    let trozo = trozo.unwrap_or(&todo);
+    let (antes, prefijo) = separacion(bloques, i);
+    match b {
+        Bloque::Parrafo { rico, .. } => vec![Texto::nuevo(rico.texto.clone(), antes, prefijo)],
+        Bloque::Codigo { texto, .. } => vec![Texto::nuevo(
+            texto[trozo.rango.clone()].to_owned(),
+            if trozo.primero { antes } else { LINEA },
+            prefijo,
+        )],
+        Bloque::Tabla(filas) => trozo
+            .rango
+            .clone()
+            .flat_map(|f| {
+                filas[f]
+                    .iter()
+                    .enumerate()
+                    .map(move |(c, x)| Texto::nuevo(x.texto.clone(), celda(f, c), String::new()))
+            })
+            .collect(),
+        Bloque::Regla => Vec::new(),
+    }
+}
+
+pub fn lectura() -> Div {
+    div()
         .flex()
         .flex_col()
-        .gap(px(10.))
+        .gap(px(SEPARACION))
         .w_full()
         .min_w_0()
         .text_size(px(14.))
-        .line_height(px(22.));
-    for (i, b) in bloques.iter().enumerate() {
-        let id = |j: usize| SharedString::from(format!("{id}-{i}-{j}"));
-        caja =
-            caja.child(match b {
-                Bloque::Parrafo {
-                    rico,
-                    titulo,
-                    nivel,
-                    vineta,
-                    cita,
-                } => div()
+        .line_height(px(22.))
+}
+
+pub const SEPARACION: f32 = 10.;
+
+pub fn pintar(id: &str, bloques: &[Bloque], deck: &WeakEntity<Deck>, t: &Tema, cx: &App) -> Div {
+    let sitio = Sitio {
+        deck,
+        documento: None,
+    };
+    lectura().children((0..bloques.len()).map(|i| bloque(id, bloques, i, None, &sitio, t, cx)))
+}
+
+pub fn bloque(
+    id: &str,
+    bloques: &[Bloque],
+    i: usize,
+    trozo: Option<&Trozo>,
+    sitio: &Sitio,
+    t: &Tema,
+    cx: &App,
+) -> AnyElement {
+    let b = &bloques[i];
+    let todo = Trozo::todo(b);
+    let trozo = trozo.unwrap_or(&todo);
+    let id = |j: usize| SharedString::from(format!("{id}-{i}-{j}"));
+    match b {
+        Bloque::Parrafo {
+            rico,
+            titulo,
+            nivel,
+            vineta,
+            cita,
+        } => div()
+            .flex()
+            .gap(px(8.))
+            .when(*nivel > 1, |d| d.pl(px(18. * (*nivel as f32 - 1.))))
+            .when(*nivel > 0 && vineta.is_none(), |d| {
+                d.pl(px(18. * *nivel as f32))
+            })
+            .when(*nivel > 0 && i > 0, |d| d.mt(px(-5.)))
+            .when(*cita, |d| {
+                d.pl(px(12.))
+                    .py(px(2.))
+                    .border_l_2()
+                    .border_color(t.borde_fuerte)
+                    .text_color(t.texto_2)
+            })
+            .when(*titulo > 0, |d| {
+                let (tamano, alto, _) = match titulo {
+                    1 => texto::TITULO_1,
+                    2 => texto::TITULO_2,
+                    _ => texto::TITULO_3,
+                };
+                d.font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(tamano))
+                    .line_height(px(alto))
+                    .when(i > 0, |d| d.mt(px(8.)))
+                    .mb(px(-4.))
+            })
+            .children(vineta.clone().map(|v| {
+                div()
+                    .flex_none()
+                    .min_w(px(10.))
+                    .text_color(t.texto_2)
+                    .child(v)
+            }))
+            .child(div().flex_1().min_w_0().child(rico.pintar(
+                id(0),
+                separacion(bloques, i),
+                sitio,
+                t,
+                cx,
+            )))
+            .into_any_element(),
+        Bloque::Codigo {
+            lenguaje,
+            texto: c,
+            tramos,
+        } => div()
+            .border_x_1()
+            .when(trozo.primero, |d| d.rounded_t(px(8.)).border_t_1())
+            .when(trozo.ultimo, |d| d.rounded_b(px(8.)).border_b_1())
+            .border_color(t.codigo_borde)
+            .bg(t.codigo_fondo)
+            .font_family(fuente::CODIGO)
+            .text_size(px(12.))
+            .line_height(px(19.))
+            .text_color(rgb(codigo::TEXTO))
+            .children(trozo.primero.then(|| {
+                div()
+                    .h(px(28.))
                     .flex()
-                    .gap(px(8.))
-                    .when(*nivel > 1, |d| d.pl(px(18. * (*nivel as f32 - 1.))))
-                    .when(*nivel > 0 && vineta.is_none(), |d| {
-                        d.pl(px(18. * *nivel as f32))
-                    })
-                    .when(*nivel > 0 && i > 0, |d| d.mt(px(-5.)))
-                    .when(*cita, |d| {
-                        d.pl(px(12.))
-                            .py(px(2.))
-                            .border_l_2()
-                            .border_color(t.borde_fuerte)
-                            .text_color(t.texto_2)
-                    })
-                    .when(*titulo > 0, |d| {
-                        let (tamano, alto, _) = match titulo {
-                            1 => texto::TITULO_1,
-                            2 => texto::TITULO_2,
-                            _ => texto::TITULO_3,
-                        };
-                        d.font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(tamano))
-                            .line_height(px(alto))
-                            .when(i > 0, |d| d.mt(px(8.)))
-                            .mb(px(-4.))
-                    })
-                    .children(vineta.clone().map(|v| {
-                        div()
-                            .flex_none()
-                            .min_w(px(10.))
-                            .text_color(t.texto_2)
-                            .child(v)
-                    }))
-                    .child(div().flex_1().min_w_0().child(rico.pintar(
-                        id(0),
-                        separacion(bloques, i),
-                        deck,
-                        t,
-                        cx,
-                    )))
-                    .into_any_element(),
-                Bloque::Codigo {
-                    lenguaje,
-                    texto: c,
-                    tramos,
-                } => div()
-                    .rounded(px(8.))
-                    .border_1()
+                    .items_center()
+                    .justify_between()
+                    .pl(px(12.))
+                    .pr(px(4.))
+                    .rounded_t(px(7.))
+                    .border_b_1()
                     .border_color(t.codigo_borde)
-                    .bg(t.codigo_fondo)
-                    .font_family(fuente::CODIGO)
-                    .text_size(px(12.))
-                    .line_height(px(19.))
-                    .text_color(rgb(codigo::TEXTO))
+                    .bg(t.codigo_barra)
+                    .text_size(px(11.))
+                    .text_color(rgb(codigo::TEXTO_2))
+                    .child(if lenguaje.is_empty() {
+                        "texto".to_owned()
+                    } else {
+                        lenguaje.clone()
+                    })
+                    .child(boton_copiar(id(1), c.clone(), true, t, cx))
+            }))
+            .child(
+                div()
+                    .id(id(2 + trozo.rango.start))
+                    .overflow_x_scroll()
+                    .px(px(12.))
+                    .when(trozo.primero, |d| d.pt(px(9.)))
+                    .when(trozo.ultimo, |d| d.pb(px(9.)))
                     .child(
-                        div()
-                            .h(px(28.))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .pl(px(12.))
-                            .pr(px(4.))
-                            .rounded_t(px(7.))
-                            .border_b_1()
-                            .border_color(t.codigo_borde)
-                            .bg(t.codigo_barra)
-                            .text_size(px(11.))
-                            .text_color(rgb(codigo::TEXTO_2))
-                            .child(if lenguaje.is_empty() {
-                                "texto".to_owned()
-                            } else {
-                                lenguaje.clone()
-                            })
-                            .child(boton_copiar(id(1), c.clone(), true, t, cx)),
-                    )
-                    .child(
-                        div()
-                            .id(id(0))
-                            .overflow_x_scroll()
-                            .px(px(12.))
-                            .py(px(9.))
-                            .child(
-                                pieza(c.clone())
-                                    .tramos(tramos.iter().map(coloreado).collect())
-                                    .oscura()
-                                    .pintar(t, cx)
-                                    .whitespace_nowrap(),
-                            ),
-                    )
-                    .into_any_element(),
-                Bloque::Tabla(filas) => {
-                    let mut d = div()
+                        pieza(c[trozo.rango.clone()].to_owned())
+                            .tramos(tramos_de(tramos, &trozo.rango))
+                            .tras(if trozo.primero { PARRAFO } else { LINEA }, String::new())
+                            .oscura()
+                            .pintar(t, cx)
+                            .whitespace_nowrap(),
+                    ),
+            )
+            .into_any_element(),
+        Bloque::Tabla(filas) => {
+            let mut d = div()
+                .flex()
+                .flex_col()
+                .border_x_1()
+                .when(trozo.primero, |d| d.rounded_t(px(8.)).border_t_1())
+                .when(trozo.ultimo, |d| d.rounded_b(px(8.)).border_b_1())
+                .border_color(t.borde)
+                .bg(t.superficie)
+                .text_size(px(13.))
+                .line_height(px(19.));
+            for f in trozo.rango.clone() {
+                let celdas = &filas[f];
+                d = d.child(
+                    div()
                         .flex()
-                        .flex_col()
-                        .border_1()
-                        .border_color(t.borde)
-                        .rounded(px(8.))
-                        .bg(t.superficie)
-                        .text_size(px(13.))
-                        .line_height(px(19.));
-                    for (f, celdas) in filas.iter().enumerate() {
-                        d =
-                            d.child(
-                                div()
-                                    .flex()
-                                    .when(f == 0, |d| {
-                                        d.font_weight(FontWeight::SEMIBOLD)
-                                            .bg(t.panel)
-                                            .rounded_t(px(7.))
-                                    })
-                                    .when(f > 0, |d| d.border_t_1().border_color(t.borde_suave))
-                                    .children(celdas.iter().enumerate().map(|(c, x)| {
-                                        div().flex_1().min_w_0().px(px(10.)).py(px(5.)).child(
-                                            x.pintar(
-                                                id(f * 100 + c),
-                                                (celda(f, c), String::new()),
-                                                deck,
-                                                t,
-                                                cx,
-                                            ),
-                                        )
-                                    })),
-                            );
-                    }
-                    d.into_any_element()
-                }
-                Bloque::Regla => div().h(px(1.)).bg(t.borde).into_any_element(),
-            });
+                        .when(f == 0, |d| {
+                            d.font_weight(FontWeight::SEMIBOLD)
+                                .bg(t.panel)
+                                .rounded_t(px(7.))
+                        })
+                        .when(f > 0, |d| d.border_t_1().border_color(t.borde_suave))
+                        .children(celdas.iter().enumerate().map(|(c, x)| {
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .px(px(10.))
+                                .py(px(5.))
+                                .child(x.pintar(
+                                    id(f * 100 + c),
+                                    (celda(f, c), String::new()),
+                                    sitio,
+                                    t,
+                                    cx,
+                                ))
+                        })),
+                );
+            }
+            d.into_any_element()
+        }
+        Bloque::Regla => div().h(px(1.)).bg(t.borde).into_any_element(),
     }
-    caja
 }
 
 #[cfg(test)]

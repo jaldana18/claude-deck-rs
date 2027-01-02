@@ -27,6 +27,7 @@ use crate::campo::{Campo, EventoCampo};
 use crate::capas::FilaCapa;
 use crate::configuracion::Configuracion;
 use crate::consolas::Tui;
+use crate::documento::Documento;
 use crate::importar::{self, PorConfirmar};
 use crate::markdown;
 use crate::orden_pestanas::Desplazos;
@@ -295,6 +296,11 @@ pub struct Pestana {
     /// Tarjetas que el usuario abrió o cerró a mano.
     pub plegado: HashMap<String, bool>,
     pub zoom: f32,
+    pub documentos: Vec<Entity<Documento>>,
+    /// El que ocupa el sitio de la vista de agentes.
+    pub documento: Option<usize>,
+    /// Estaba en «Solo chat» al abrir el primero.
+    pub volver_a_solo_chat: bool,
     pub todos: bool,
     /// Enseña también los agentes que terminaron hace rato.
     pub ver_antiguos: bool,
@@ -321,6 +327,12 @@ impl Pestana {
             EventoCampo::Adjuntar(a) => d.adjuntar(&id, a.clone(), cx),
         })
         .detach();
+        let deck = cx.weak_entity();
+        let documentos = disposicion
+            .documentos
+            .into_iter()
+            .map(|r| cx.new(|cx| Documento::nuevo(r, g.cwd.clone(), deck.clone(), cx)))
+            .collect();
         let lista = ListState::new(1, ListAlignment::Top, px(400.));
         lista.set_follow_mode(FollowMode::Tail);
         Pestana {
@@ -389,6 +401,9 @@ impl Pestana {
             visor: None,
             plegado: HashMap::new(),
             zoom: disposicion.zoom,
+            documentos,
+            documento: disposicion.documento,
+            volver_a_solo_chat: false,
             todos: false,
             ver_antiguos: false,
             filtro: None,
@@ -411,11 +426,15 @@ impl Pestana {
         }
     }
 
-    pub fn disposicion(&self) -> Disposicion {
+    pub fn disposicion(&self, cx: &App) -> Disposicion {
         Disposicion {
             vista: self.vista,
             solo_chat: self.solo_chat,
             zoom: self.zoom,
+            documentos: (self.documentos.iter())
+                .map(|d| d.read(cx).ruta.clone())
+                .collect(),
+            documento: self.documento,
         }
     }
 
@@ -913,6 +932,9 @@ impl Deck {
                         cx.notify();
                     }
                     d.envejecer_avisos(Duration::from_secs(1), cx);
+                    if let Some(x) = d.actual().and_then(Pestana::documento_activo) {
+                        x.update(cx, |x, cx| x.vigilar(cx));
+                    }
                     latidos += 1;
                     if latidos.is_multiple_of(ramas::REFRESCO) && d.ventana_activa {
                         d.leer_ramas(cx);
@@ -1600,6 +1622,8 @@ impl Deck {
     pub fn elegir_vista(&mut self, vista: Vista, cx: &mut Context<Self>) {
         if let Some(p) = self.actual_mut() {
             p.vista = vista;
+            p.documento = None;
+            p.volver_a_solo_chat = false;
             p.solo_chat = false;
             p.lista.remeasure();
             p.visor = None;
@@ -1608,9 +1632,13 @@ impl Deck {
         cx.notify();
     }
 
+    fn con_documento(&self) -> bool {
+        self.actual().is_some_and(|p| p.documento.is_some())
+    }
+
     pub fn alternar_amplio(&mut self, cx: &mut Context<Self>) {
         let v = match self.actual().map(|p| p.vista) {
-            Some(Vista::Amplio) => Vista::Flujo,
+            Some(Vista::Amplio) if !self.con_documento() => Vista::Flujo,
             _ => Vista::Amplio,
         };
         self.elegir_vista(v, cx);
@@ -1625,7 +1653,7 @@ impl Deck {
             return;
         };
         let id = p.id.clone();
-        let d = p.disposicion();
+        let d = p.disposicion(cx);
         let consolas = p
             .consolas_leidas
             .then(|| p.consolas.iter().map(|c| c.read(cx).id.clone()).collect());
@@ -1662,7 +1690,7 @@ impl Deck {
     pub fn abrir_agente(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if self
             .actual()
-            .is_some_and(|p| p.vista != Vista::Flujo || p.solo_chat)
+            .is_some_and(|p| p.vista != Vista::Flujo || p.solo_chat || p.documento.is_some())
         {
             self.elegir_vista(Vista::Flujo, cx);
         }
@@ -1705,8 +1733,10 @@ impl Deck {
 
     pub fn abrir_visor(&mut self, t: &Tarjeta, cx: &mut Context<Self>) {
         self.salir_de_solo_chat(cx);
-        if self.actual().is_some_and(|p| p.vista == Vista::Amplio) {
-            self.elegir_vista(Vista::Flujo, cx);
+        if let Some(v) = self.actual().map(|p| p.vista)
+            && (v == Vista::Amplio || self.con_documento())
+        {
+            self.elegir_vista(if v == Vista::Amplio { Vista::Flujo } else { v }, cx);
         }
         let Some(p) = self.actual_mut() else { return };
         let Some(ruta) = pr::ruta_de(&t.entrada) else {
@@ -1812,6 +1842,8 @@ impl Deck {
 
     pub fn siguiente_vista(&mut self, cx: &mut Context<Self>) {
         let v = match self.actual().map(|p| p.vista) {
+            // De un documento se vuelve a la vista que había.
+            Some(v) if self.con_documento() => v,
             Some(Vista::Flujo) => Vista::Global,
             Some(Vista::Global) => Vista::Detalle,
             Some(Vista::Detalle) => Vista::Amplio,
@@ -1831,6 +1863,12 @@ impl Deck {
         }
         if std::mem::take(&mut self.centro) {
             return self.enfocar(window, cx);
+        }
+        if let Some(d) = self.documento_enfocado(window, cx) {
+            if !d.update(cx, |d, cx| d.cerrar_busqueda(window, cx)) {
+                self.enfocar(window, cx);
+            }
+            return;
         }
         let Some(p) = self.actual_mut() else { return };
         if !p.sugerencias.is_empty() {

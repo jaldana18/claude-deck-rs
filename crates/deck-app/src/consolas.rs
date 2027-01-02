@@ -206,7 +206,8 @@ impl Deck {
             return cx.notify();
         }
         let id = p.id.clone();
-        let disposicion = p.disposicion();
+        let disposicion = p.disposicion(cx);
+        let documentos = p.documentos.clone();
         let Some(mut g) = self
             .gestor
             .estado()
@@ -230,6 +231,8 @@ impl Deck {
             p.vista = disposicion.vista;
             p.solo_chat = disposicion.solo_chat;
             p.zoom = disposicion.zoom;
+            p.documentos = documentos;
+            p.documento = disposicion.documento;
             self.pestanas.insert(i, p);
         }
         self.activa = i;

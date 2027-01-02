@@ -17,6 +17,7 @@ pub struct Referencia {
 
 /// Consultas al disco que se permiten por mensaje.
 const CONSULTAS: usize = 400;
+const CONSULTAS_DOCUMENTO: usize = 5000;
 const LARGO_MAX: usize = 400;
 /// Palabras que puede abarcar una ruta absoluta con espacios sin comillas.
 const PALABRAS_MAX: usize = 7;
@@ -149,7 +150,7 @@ fn limpiar(ruta: &Path) -> PathBuf {
 
 /// Busca rutas; `existe` es la única que mira el disco.
 pub struct Buscador<'a> {
-    cwd: &'a Path,
+    bases: Vec<&'a Path>,
     existe: &'a dyn Fn(&Path) -> bool,
     quedan: Cell<usize>,
 }
@@ -157,13 +158,20 @@ pub struct Buscador<'a> {
 impl<'a> Buscador<'a> {
     pub fn nuevo(cwd: &'a Path, existe: &'a dyn Fn(&Path) -> bool) -> Self {
         Buscador {
-            cwd,
+            bases: vec![cwd],
             existe,
             quedan: Cell::new(CONSULTAS),
         }
     }
 
     /// `s` entero, si es una ruta que existe.
+    /// Un documento: lo relativo es a su carpeta y, si ahí no está, al proyecto.
+    pub fn de_documento(mut self, carpeta: &'a Path) -> Self {
+        self.bases.insert(0, carpeta);
+        self.quedan.set(CONSULTAS_DOCUMENTO);
+        self
+    }
+
     pub fn entera(&self, s: &str) -> Option<Referencia> {
         let (base, linea, columna) = partir_posicion(s);
         // Un archivo puede llamarse `a(1).txt`, pero no acabar en `:12`.
@@ -172,8 +180,9 @@ impl<'a> Buscador<'a> {
             .skip(usize::from(linea.is_some() && !s.ends_with(')')))
             .take(if linea.is_some() { 2 } else { 1 })
             .filter(|(s, ..)| parece_ruta(s))
-            .find_map(|(s, linea, columna)| {
-                let ruta = completar(s, self.cwd)?;
+            .flat_map(|x| self.bases.iter().map(move |base| (x, *base)))
+            .find_map(|((s, linea, columna), base)| {
+                let ruta = completar(s, base)?;
                 self.quedan.set(self.quedan.get().checked_sub(1)?);
                 (self.existe)(&ruta).then_some(Referencia {
                     ruta,
@@ -189,7 +198,11 @@ impl<'a> Buscador<'a> {
             .strip_prefix("file:///")
             .unwrap_or(destino)
             .trim_start_matches("vscode://file/");
-        self.entera(&sin_porcentajes(d))
+        self.entera(&sin_porcentajes(d)).or_else(|| {
+            // `guia.md#instalar`
+            let (sin_seccion, _) = d.split_once('#')?;
+            self.entera(&sin_porcentajes(sin_seccion))
+        })
     }
 
     /// Todas las que haya en un texto corrido.

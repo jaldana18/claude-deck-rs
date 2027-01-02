@@ -23,6 +23,7 @@ mod configuracion;
 mod consolas;
 mod conversacion;
 mod detalle;
+mod documento;
 mod entrada;
 mod flujo;
 mod global;
@@ -123,6 +124,7 @@ fn iniciar(
     recursos::cargar_fuentes(cx)?;
     cx.set_reduce_motion(!animaciones_de_windows());
     cx.bind_keys(campo::atajos());
+    cx.bind_keys(documento::atajos());
     cx.bind_keys(ordenes::atajos());
 
     let almacen = std::sync::Arc::new(Store::en(store.dir())?);

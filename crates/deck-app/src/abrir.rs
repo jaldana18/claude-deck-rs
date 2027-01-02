@@ -22,12 +22,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use crate::app::{Deck, Menu};
 use crate::capas::{marco, titulo_capa};
 use crate::componentes::*;
+use crate::documento;
 use crate::registro::EnFondo;
 use crate::rutas::Referencia;
 use crate::tema::{Tema, espacio, radio, texto};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Accion {
+    /// En el visor de esta app; solo los documentos.
+    Aqui,
     VsCode,
     Navegador,
     /// La aplicación asociada en Windows.
@@ -38,6 +41,7 @@ pub enum Accion {
 impl Accion {
     fn clave(self) -> &'static str {
         match self {
+            Accion::Aqui => "deck",
             Accion::VsCode => "vscode",
             Accion::Navegador => "navegador",
             Accion::Sistema => "windows",
@@ -54,6 +58,7 @@ impl Accion {
 
     fn con(self) -> &'static str {
         match self {
+            Accion::Aqui => "en Claude Deck",
             Accion::VsCode => "con VS Code",
             Accion::Navegador => "en el navegador",
             Accion::Sistema => "con su aplicación",
@@ -62,14 +67,16 @@ impl Accion {
     }
 }
 
-const ELEGIBLES: [(Accion, &str); 4] = [
+const ELEGIBLES: [(Accion, &str); 5] = [
+    (Accion::Aqui, "Claude Deck"),
     (Accion::VsCode, "VS Code"),
     (Accion::Navegador, "Navegador"),
     (Accion::Sistema, "Windows"),
     (Accion::Explorador, "Explorador"),
 ];
 
-const DE_SERIE: [(&str, Accion, &[&str]); 7] = [
+const DE_SERIE: [(&str, Accion, &[&str]); 8] = [
+    ("Documentos", Accion::Aqui, &["md", "markdown", "txt"]),
     (
         "Código",
         Accion::VsCode,
@@ -121,9 +128,7 @@ const DE_SERIE: [(&str, Accion, &[&str]); 7] = [
         "Texto y configuración",
         Accion::VsCode,
         &[
-            "md",
             "mdx",
-            "txt",
             "log",
             "json",
             "jsonc",
@@ -380,6 +385,7 @@ fn decidir(
     };
     match elegida {
         Accion::Sistema | Accion::Navegador if ejecutable(ruta) => editar_o_mostrar(),
+        Accion::Aqui if documento::tipo(ruta).is_none() => editar_o_mostrar(),
         a => a,
     }
 }
@@ -394,7 +400,7 @@ fn parece_texto(ruta: &Path) -> bool {
 
 /// La ruta real, sin enlaces simbólicos ni el prefijo `\\?\`, que muchas
 /// aplicaciones no entienden.
-fn real(ruta: &Path) -> std::io::Result<PathBuf> {
+pub fn real(ruta: &Path) -> std::io::Result<PathBuf> {
     let r = std::fs::canonicalize(ruta)?;
     let s = r.to_string_lossy();
     Ok(match s.strip_prefix(r"\\?\UNC\") {
@@ -524,30 +530,49 @@ fn con_su_aplicacion(ruta: &Path) -> Result<(), String> {
 pub enum Como {
     /// Con lo que corresponde a su tipo.
     Abrir,
+    /// En el visor de esta app.
+    Aqui,
     VsCode,
     Navegador,
     Mostrar,
 }
 
 /// Bloquea mientras Windows busca la aplicación: fuera del hilo de la interfaz.
-fn abrir(r: &Referencia, como: Como, aso: &Asociaciones) -> Result<(), String> {
+/// Devuelve la ruta real si toca abrirla en el visor; con `visor` en falso, la
+/// pestaña no lo tiene.
+fn abrir(
+    r: &Referencia,
+    como: Como,
+    aso: &Asociaciones,
+    visor: bool,
+) -> Result<Option<PathBuf>, String> {
     let ruta = real(&r.ruta).map_err(|_| format!("Ya no existe {}", r.ruta.display()))?;
     let es_carpeta = ruta.is_dir();
     let accion = match como {
         Como::Abrir => decidir(&ruta, es_carpeta, aso, || parece_texto(&ruta)),
-        Como::VsCode => Accion::VsCode,
+        Como::Aqui if documento::tipo(&ruta).is_some() => Accion::Aqui,
+        Como::Aqui | Como::VsCode => Accion::VsCode,
         Como::Navegador if ejecutable(&ruta) => Accion::Explorador,
         Como::Navegador => Accion::Navegador,
-        Como::Mostrar => return explorador(&arg_mostrar(&ruta)),
+        Como::Mostrar => return explorador(&arg_mostrar(&ruta)).map(|_| None),
     };
+    let accion = match accion {
+        Accion::Aqui if visor => return Ok(Some(ruta)),
+        Accion::Aqui => Accion::VsCode,
+        a => a,
+    };
+    lanzar(accion, &ruta, es_carpeta, r).map(|_| None)
+}
+
+fn lanzar(accion: Accion, ruta: &Path, es_carpeta: bool, r: &Referencia) -> Result<(), String> {
     match accion {
-        Accion::VsCode => {
+        Accion::Aqui | Accion::VsCode => {
             let Some(code) = vscode() else {
-                explorador(&arg_mostrar(&ruta))?;
+                explorador(&arg_mostrar(ruta))?;
                 return Err("No se encontró VS Code: se muestra en el Explorador".into());
             };
             Command::new(code)
-                .args(args_vscode(&ruta, r.linea, r.columna))
+                .args(args_vscode(ruta, r.linea, r.columna))
                 // Heredada de un terminal de VS Code, lo arrancaría como Node.
                 .env_remove("ELECTRON_RUN_AS_NODE")
                 .spawn()
@@ -556,15 +581,15 @@ fn abrir(r: &Referencia, como: Como, aso: &Asociaciones) -> Result<(), String> {
         }
         Accion::Navegador => match navegador() {
             Some(n) => Command::new(n)
-                .arg(url_de(&ruta))
+                .arg(url_de(ruta))
                 .spawn()
                 .map(drop)
                 .map_err(|e| format!("No se pudo abrir el navegador: {e}")),
-            None => con_su_aplicacion(&ruta),
+            None => con_su_aplicacion(ruta),
         },
-        Accion::Sistema => con_su_aplicacion(&ruta),
+        Accion::Sistema => con_su_aplicacion(ruta),
         Accion::Explorador if es_carpeta => explorador(&format!("\"{}\"", ruta.display())),
-        Accion::Explorador => explorador(&arg_mostrar(&ruta)),
+        Accion::Explorador => explorador(&arg_mostrar(ruta)),
     }
 }
 
@@ -572,17 +597,24 @@ impl Deck {
     pub fn abrir_ruta(&mut self, r: Referencia, como: Como, cx: &mut Context<Self>) {
         self.menu = None;
         let aso = self.asociaciones.clone();
+        let Some((id, visor)) = self.actual().map(|p| (p.id.clone(), p.tiene_visor())) else {
+            return;
+        };
+        let linea = r.linea;
         let tarea = cx
             .background_executor()
-            .en_fondo(async move { abrir(&r, como, &aso) });
+            .en_fondo(async move { abrir(&r, como, &aso, visor) });
         cx.spawn(async move |this, cx| {
-            if let Err(e) = tarea.await {
-                this.update(cx, |d, cx| {
+            let r = tarea.await;
+            this.update(cx, |d, cx| match r {
+                Ok(Some(ruta)) => d.abrir_documento(&id, ruta, linea, cx),
+                Ok(None) => {}
+                Err(e) => {
                     d.aviso = Some(e);
                     cx.notify();
-                })
-                .ok();
-            }
+                }
+            })
+            .ok();
         })
         .detach();
         cx.notify();
@@ -654,6 +686,10 @@ impl Deck {
                 Como::Abrir,
                 cx,
             ))
+            .when(
+                accion != Accion::Aqui && !es_carpeta && documento::tipo(&r.ruta).is_some(),
+                |d| d.child(orden("r-aqui", "Abrir aquí".into(), Como::Aqui, cx)),
+            )
             .when(accion != Accion::VsCode, |d| {
                 d.child(orden(
                     "r-code",
@@ -723,6 +759,7 @@ impl Deck {
         let deck = cx.weak_entity();
         let opciones: Vec<_> = ELEGIBLES
             .into_iter()
+            .filter(|(a, _)| *a != Accion::Aqui || documento::TIPOS.contains(&tipo.as_str()))
             .filter(|(a, _)| !peligro || matches!(a, Accion::VsCode | Accion::Explorador))
             .collect();
         let activa = self.asociaciones.elegida(&tipo).unwrap_or(match peligro {
@@ -822,7 +859,7 @@ mod tests {
             "a.json",
             "a.yaml",
             "a.toml",
-            "a.md",
+            "a.mdx",
             ".env",
             ".env.local",
             ".env.production",
@@ -837,6 +874,9 @@ mod tests {
             "a.bat",
         ] {
             assert_eq!(con(n, &a, true), Accion::VsCode, "{n}");
+        }
+        for n in ["a.md", "A.MARKDOWN", "a.txt"] {
+            assert_eq!(con(n, &a, true), Accion::Aqui, "{n}");
         }
         assert_eq!(con("a.pdf", &a, false), Accion::Navegador);
         for n in [
@@ -935,7 +975,7 @@ mod tests {
         a.poner("pdf", Accion::Sistema);
         a.poner("raro", Accion::VsCode);
         a.poner("md", Accion::Navegador);
-        a.poner("md", Accion::VsCode);
+        a.poner("md", Accion::Aqui);
         let v = json!({ Asociaciones::AJUSTE: a.a_json() });
         assert_eq!(
             v["asociaciones"],
